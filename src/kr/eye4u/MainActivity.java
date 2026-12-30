@@ -52,6 +52,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         super.onCreate(b);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         sp = getSharedPreferences("s", MODE_PRIVATE); sp.edit().remove("key").apply();      // 예전에 넣은 Gemini 키는 더 쓰지 않으므로 지운다
+        if (sp.getInt("ver", 0) < 26) { if ("heycyan".equals(sp.getString("device", ""))) sp.edit().remove("device").apply(); sp.edit().putInt("ver", 26).apply(); }      // 안경은 선택 기능 — 기본은 휴대폰 카메라로 연다(안경 등록은 그대로 둔다)
         try { profiles = Profile.loadAll(this); } catch (Exception e) { Toast.makeText(this, "기종 목록을 읽지 못했습니다", Toast.LENGTH_LONG).show(); }
         for (int i = 0; i < profiles.size(); i++) if (profiles.get(i).ready() && profiles.get(i).family.equals(sp.getString("device", ""))) chosen = i;
         records = new Records(this, sp); records.used("앱", "열림");

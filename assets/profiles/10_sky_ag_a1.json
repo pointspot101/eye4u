@@ -1,1 +1,1 @@
-{ "model": "SKY AG-A1 (HeyCyan 계열)", "family": "heycyan", "status": "ready", "hfov": 75, "rotate": 0, "note": "블루투스 사진, Wi-Fi Direct 실시간 영상. 실제 안경에서 확인 전" }
+{ "model": "SKY AG-A1 안경 (선택·제조사 인증 필요)", "family": "heycyan", "status": "ready", "hfov": 75, "rotate": 0, "note": "블루투스 사진·Wi-Fi Direct 영상. 전원을 켤 때마다 제조사 인증이 필요하며, 인증 없이는 카메라가 열리지 않습니다" }

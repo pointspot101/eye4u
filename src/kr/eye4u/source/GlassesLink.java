@@ -54,7 +54,7 @@ final class GlassesLink {
     private void open() {
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE); BluetoothAdapter a = bm == null ? null : bm.getAdapter();
         if (a == null || !a.isEnabled()) { lost("블루투스가 꺼져 있습니다. 블루투스를 켜고 다시 시작해 주세요"); return; }
-        final int my = ++gen; tries++; ready = mtuDone = false; crypt = -1; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다");
+        final int my = ++gen; tries++; ready = mtuDone = false; crypt = -1; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다. HeyCyan이 켜져 있으면 강제 종료해 주세요");
         final boolean auto = tries >= 4;      // 몇 번 실패하면 느긋하게(autoConnect) 기다리는 방식으로 바꾼다
         try { BluetoothDevice d = a.getRemoteDevice(mac); gatt = d.connectGatt(ctx, auto, new Back(my), BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, h); } catch (RuntimeException e) { gatt = null; }
         if (gatt == null) { again(my); return; }
@@ -62,7 +62,7 @@ final class GlassesLink {
     }
     private void again(int my) {
         if (my != gen) return; boolean wasBonded = registered(); close(); gen++;
-        if (tries >= TRIES || owner == null) { lost("안경에 연결하지 못했습니다. 안경을 충전해 전원을 켜고, 폰 설정 → 블루투스에서 안경을 삭제한 뒤, HeyCyan 앱을 완전히 닫고 다시 시작해 주세요"); return; }
+        if (tries >= TRIES || owner == null) { lost("안경에 연결하지 못했습니다. 안경은 한 번에 한 앱만 연결됩니다. HeyCyan이 잡고 있으면 설정 → 앱 → HeyCyan → 강제 종료로 완전히 끈 뒤 다시 시작을 눌러 주세요. 안경 전원은 끄지 마세요"); return; }
         if (tries == 3 && wasBonded) { unpair(); if (owner != null) owner.status("묵은 블루투스 등록을 지우고 다시 연결합니다"); }      // 시스템에 남은 등록이 BLE 연결을 막을 수 있다
         final int g = gen; h.postDelayed(new Runnable() { public void run() { if (g == gen) open(); } }, (tries == 3 && wasBonded ? 2500L : 700L * tries));
     }
