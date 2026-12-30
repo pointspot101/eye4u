@@ -69,7 +69,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         });
         build();
         voice = new Voice(this, new Voice.Ready() { public void onReady(boolean ok) {
-            if (ok && sp.getBoolean("setup", false) && sp.getBoolean("interFirst", false) && ai() && sp.getBoolean("warned", false)) interpret(-1);
+            if (ok && sp.getBoolean("setup", false) && sp.getBoolean("interFirst", false) && (ai() || sp.getInt("freeTalk", 0) == 1) && sp.getBoolean("warned", false)) interpret(-1);
             if (!ok) onSaid("한국어 음성이 없습니다. 휴대폰 설정에서 '글자 읽어주기'를 찾아 한국어 음성을 설치해 주세요");
         } });
         talk = new Interpreter(this, voice, ears, new Interpreter.Host() {
@@ -497,13 +497,23 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     /** 안경 종류와 관계없이 쓰는 대화 통역. language가 음수면 지난번 언어 */
     private void interpret(int language) {
         if (!visible) { reply("", "통역은 앱을 열어서 써 주세요"); return; }
-        if (!ai()) { final int l = language; withAi(new Runnable() { public void run() { interpret(l); } }, new Runnable() { public void run() { back(); reply("", "통역은 인터넷 AI가 있어야 합니다. 설정에서 켤 수 있습니다"); } }); return; }
+        final int lang0 = language;
+        if (!server().isEmpty()) {
+            if (!ai()) { withAi(new Runnable() { public void run() { interpret(lang0); } }, new Runnable() { public void run() { back(); reply("", "통역은 인터넷 AI가 있어야 합니다. 설정에서 켤 수 있습니다"); } }); return; }
+        } else if (sp.getInt("freeTalk", 0) != 1) { freeTalkConsent(new Runnable() { public void run() { interpret(lang0); } }); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { pendKind = language; requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 4); return; }
         if (looking || reading) { stopReading(null); back(); }
         ears.cancel(); if (language < 0) language = sp.getInt("lang", 0); sp.edit().putInt("lang", language).apply();
         if (pipe != null) pipe.conversation(true);
-        records.used("통역", Command.LANG[language][0] + " (대화 내용은 저장하지 않음)");
+        records.used("통역", Command.LANG[language][0] + (server().isEmpty() ? " (무료 번역, 대화 내용은 저장 안 함)" : " (대화 내용은 저장하지 않음)"));
         talk.show(language, pipe != null && pipe.guiding()); refresh();
+    }
+    /** 서버 없이 쓰는 무료 번역에 대한 한 번만 묻는 동의 */
+    private void freeTalkConsent(final Runnable then) {
+        new android.app.AlertDialog.Builder(this).setTitle("통역 안내")
+            .setMessage("통역은 말한 내용을 글자로 바꿔 무료 번역 서비스(MyMemory, 해외 서버)로 보냅니다. 가입·저장은 없지만 글자는 외부로 나갑니다.\n\n하루 사용량에 한도가 있고, 더 정확한 번역을 원하면 설정에서 AI 서버 주소를 넣을 수 있습니다. 얼굴·신분증·통장 같은 민감한 내용은 말하지 말아 주세요.")
+            .setPositiveButton("동의하고 쓰기", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { sp.edit().putInt("freeTalk", 1).apply(); then.run(); } })
+            .setNegativeButton("취소", null).show();
     }
 
     private void pick(String title, final String[] n, final String name) {
@@ -549,7 +559,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
                 if (w == 0) chooseDir();
                 else if (w == 1) { tickOn = !tickOn; sp.edit().putBoolean("tick", tickOn).apply(); if (pipe != null) pipe.tickOn = tickOn; reply("", "작동 중 확인음을 " + (tickOn ? "켰습니다" : "껐습니다")); }
                 else if (w == 2) chooseKeep();
-                else if (w == 3) { boolean f = !sp.getBoolean("interFirst", false); sp.edit().putBoolean("interFirst", f).apply(); reply("", "앱을 열면 " + (f ? "통역이 먼저 나옵니다. 인터넷 AI가 켜져 있어야 합니다" : "보행 안내가 먼저 나옵니다")); }
+                else if (w == 3) { boolean f = !sp.getBoolean("interFirst", false); sp.edit().putBoolean("interFirst", f).apply(); reply("", "앱을 열면 " + (f ? "통역이 먼저 나옵니다" : "보행 안내가 먼저 나옵니다")); }
                 else if (w == 4) chooseLog(false);
                 else if (w == 5) pick("손전등", TORCH, "torch"); else if (w == 6) pick("화면 표시", SHOWS, "show"); else if (w == 7) pick("물체 표시", MARKS, "mark");
                 else if (w == 8) { manual = true; askAll(); }

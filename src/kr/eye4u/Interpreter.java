@@ -97,7 +97,10 @@ final class Interpreter {
         final String server = host.server(), id = host.id(), other = Command.LANG[l][2]; final Locale target = my ? Locale.forLanguageTag(Command.LANG[l][1]) : Locale.KOREAN; final String name = Command.LANG[l][0];
         new Thread(new Runnable() { public void run() {
             String r = null, bad = null;
-            try { r = PictureAi.translate(server, id, my ? "Korean" : other, my ? other : "Korean", s); }
+            try {
+                if (server == null || server.isEmpty()) { String code = Command.LANG[l][1].split("-")[0]; r = PictureAi.translateFree(my ? "ko" : code, my ? code : "ko", s); }
+                else r = PictureAi.translate(server, id, my ? "Korean" : other, my ? other : "Korean", s);
+            }
             catch (PictureAi.Problem p) { bad = p.getMessage(); } catch (Exception e) { bad = "통역하지 못했습니다"; }
             final String text = r, why = bad;
             main.post(new Runnable() { public void run() {

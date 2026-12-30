@@ -34,6 +34,22 @@ final class PictureAi {
         catch (org.json.JSONException e) { throw new Problem("요청을 만들지 못했습니다"); }
     }
 
+    /** 서버가 없을 때 쓰는 무료 번역(MyMemory, 키·가입 없음). code는 "ko","en","ja" 같은 두 글자 */
+    static String translateFree(String fromCode, String toCode, String words) throws Problem {
+        HttpURLConnection c = null;
+        try {
+            String url = "https://api.mymemory.translated.net/get?q=" + java.net.URLEncoder.encode(words, "UTF-8") + "&langpair=" + fromCode + "%7C" + toCode;
+            c = (HttpURLConnection) new URL(url).openConnection(); c.setConnectTimeout(8000); c.setReadTimeout(20000);
+            int code = c.getResponseCode(); String body = all(code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream());
+            JSONObject o = new JSONObject(body); JSONObject d = o.optJSONObject("responseData");
+            String t = d == null ? "" : d.optString("translatedText", "");
+            if (o.optBoolean("quotaFinished") || t.toUpperCase(java.util.Locale.ROOT).contains("MYMEMORY WARNING")) throw new Problem("오늘 무료 번역 한도를 다 썼습니다. 내일 다시 쓰거나, 설정에서 AI 서버 주소를 넣어 주세요");
+            if (t.trim().isEmpty()) throw new Problem("번역 결과를 받지 못했습니다");
+            return unescape(t.trim());
+        } catch (Problem p) { throw p; } catch (Exception e) { throw new Problem("무료 번역 서버에 연결하지 못했습니다"); } finally { if (c != null) c.disconnect(); }
+    }
+    private static String unescape(String s) { return s.replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"); }
+
     /** 0 연결 안 됨, 1 준비 안 됨, 2 준비됨 */
     static int check(String server) {
         HttpURLConnection c = null;
