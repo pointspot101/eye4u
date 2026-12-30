@@ -119,12 +119,19 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private void goLive() {
         WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE); if (w != null && !w.isWifiEnabled()) { slow = true; l.onSlow("휴대폰의 와이파이가 꺼져 있어 실시간 영상을 받을 수 없습니다. 와이파이를 켜고 다시 시작해 주세요", "A1"); return; }
         liveStart = SystemClock.elapsedRealtime(); h.removeCallbacks(tick); h.post(tick);
-        // 지난번에 핫스팟 방식으로 됐으면 Wi-Fi Direct(40초)를 건너뛰고 바로 핫스팟부터 한다
-        if (android.os.Build.VERSION.SDK_INT >= 29 && ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getBoolean("liveHot", false)) {
-            l.onStatus("안경 영상을 켜는 중입니다. 휴대폰에 안경 와이파이 연결 창이 나오면 연결을 눌러 주세요"); goHot("기억"); return;
+        triedHot = triedP2p = false; first = "";
+        // 기본은 핫스팟부터(이 안경은 Wi-Fi Direct가 안 됨). 지난번 Wi-Fi Direct로 됐던 폰만 그걸 먼저 쓴다
+        boolean canHot = android.os.Build.VERSION.SDK_INT >= 29;
+        if (canHot && ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getBoolean("liveHot", true)) {
+            l.onStatus("안경 영상을 켜는 중입니다. 휴대폰에 안경 와이파이 연결 창이 나오면 연결을 눌러 주세요"); startHot(); return;
         }
-        l.onStatus("안경의 실시간 영상을 켜는 중입니다. 20초쯤 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); hot = false; first = ""; turnOn(); wifi.start();
+        l.onStatus("안경 영상을 켜는 중입니다. 잠시 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 연결을 눌러 주세요"); startP2p();
     }
+    private boolean triedHot, triedP2p;
+    private void startHot() { hot = true; triedHot = true; turnOn(); }
+    private void startP2p() { hot = false; triedP2p = true; turnOn(); wifi.start(); }
+    /** 한 방식이 실패하면 다른 방식으로 한 번 넘어간다. 진단 줄은 계속 돈다 */
+    private void switchTo(boolean toHot, String code) { first = code; end(); h.removeCallbacks(tick); h.post(tick); if (toHot) startHot(); else startP2p(); }
     /** 어느 방식(핫스팟/Wi-Fi Direct)으로 영상이 됐는지 기억해 다음엔 그 방식부터 쓴다 */
     private void won() { try { ctx.getSharedPreferences("s", Context.MODE_PRIVATE).edit().putBoolean("liveHot", hot).apply(); } catch (Throwable ignored) { } }
     /** 영상이 안 뜨는 동안 화면 아래에 지금 어디까지 됐는지 숫자로 보여 준다(진단) */
@@ -144,13 +151,8 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         l.onInfo("영상 준비 " + sec + "초 · " + st + " · " + enc + bad + " (진단)");
         h.postDelayed(this, 1500);
     } };
-    /** Wi-Fi Direct가 안 되면 안경 핫스팟으로 한 번 더 해 본다 */
     private boolean hot; private String first = "";
     private byte[] on() { return hot ? Cyan.LIVE_HOT : Cyan.LIVE_ON; }
-    private void goHot(String code) {
-        first = code + " "; end(); hot = true; l.onStatus("다른 방법으로 연결합니다. 휴대폰에 안경 와이파이 연결 창이 나오면 연결을 눌러 주세요");
-        h.postDelayed(new Runnable() { public void run() { if (running && !slow && wifi == null) turnOn(); } }, 3000);
-    }
     private void turnOn() {
         ip = null; retry = 0; lit = again2 = false; wifiError = lastBad = ""; link.live = true; link.send(Cyan.CONTROL, on());
         wifi = new WifiLink(ctx, link.name(), link.mac(), new WifiLink.Done() {
@@ -167,9 +169,12 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private final Runnable where = new Runnable() { public void run() { if (!running || wifi == null || ip != null || flowing) return; link.send(Cyan.CONTROL, Cyan.ASK_IP); h.postDelayed(this, 2000); } };
     private final Runnable late = new Runnable() { public void run() {
         if (!running || flowing || slow || wifi == null) return; int g = wifi.stage; String e = (wifi.bad >= 0 ? "-" + wifi.bad : "") + (wifiError.isEmpty() ? "" : "-" + wifiError);
-        if (!hot && android.os.Build.VERSION.SDK_INT >= 29) { goHot(g == 0 ? "D" + wifi.seen + e : g == 1 ? "E" + e : "F" + (ip == null ? "0" : "1") + " " + lastBad); return; }
-        if (hot) { goSlow(g == 2 ? "안경에 연결했지만 영상이 오지 않습니다" : "안경의 와이파이에 연결하지 못했습니다", first + "H" + g + e + " " + lastBad); return; }
-        if (g == 0) goSlow("휴대폰이 안경의 와이파이를 찾지 못했습니다", "D" + wifi.seen + e); else if (g == 1) goSlow("안경의 와이파이에 연결하지 못했습니다", "E" + e); else goSlow("안경에 연결했지만 영상이 오지 않습니다", "F" + (ip == null ? "0" : "1") + " " + lastBad);
+        if (hot) {
+            if (!triedP2p) { switchTo(false, first + "H" + g + e + " "); return; }
+            goSlow(g == 2 ? "안경에 연결했지만 영상이 오지 않습니다" : "안경의 와이파이에 연결하지 못했습니다", first + "H" + g + e + " " + lastBad); return;
+        }
+        if (!triedHot && android.os.Build.VERSION.SDK_INT >= 29) { switchTo(true, first + (g == 0 ? "D" + wifi.seen : g == 1 ? "E" : "F") + e + " "); return; }
+        if (g == 0) goSlow("휴대폰이 안경의 와이파이를 찾지 못했습니다", first + "D" + wifi.seen + e); else if (g == 1) goSlow("안경의 와이파이에 연결하지 못했습니다", first + "E" + e); else goSlow("안경에 연결했지만 영상이 오지 않습니다", first + "F" + (ip == null ? "0" : "1") + " " + lastBad);
     } };
     private final Runnable beat = new Runnable() { public void run() { if (!running || wifi == null) return; link.send(Cyan.BEAT, Cyan.LIVE_BEAT); h.postDelayed(this, 5000); } };
     private void goSlow(final String why, final String code) { if (slow || !running) return; if (why != null) noLive = SystemClock.elapsedRealtime(); boolean was = wifi != null; end(); slow = true; h.postDelayed(new Runnable() { public void run() { if (running) l.onSlow(why == null ? "" : why, code); } }, was ? 2500 : 0); }      // 영상을 끈 직후에는 사진을 거절한다
