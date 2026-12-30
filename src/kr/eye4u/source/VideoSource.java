@@ -15,7 +15,7 @@ public interface VideoSource {
         /** 연결 과정처럼 말로 알릴 것 */
         void onStatus(String message);
         /** 실시간 영상이 안 되어 사진만 찍을 수 있다. 이후 영상은 오지 않고 capture()만 된다 */
-        void onSlow(String why);
+        void onSlow(String why, String code);
         /** capture()의 결과. 실패하면 null */
         void onStill(Frame f);
     }

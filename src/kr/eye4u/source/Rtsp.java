@@ -18,17 +18,20 @@ public final class Rtsp {
         /** 한 장면(시작 표시 포함). 첫 장면은 언제나 혼자서 풀 수 있는 장면이다 */
         void picture(byte[] unit, boolean key);
     }
-    private volatile boolean on = true; private volatile Socket sock; private final Sink sink;
+    /** 안경의 Wi-Fi로 나가는 소켓을 만든다. 폰의 다른 망으로 나가면 닿지 않는다 */
+    public interface Dial { Socket socket() throws IOException; }
+    private final Dial dial; private volatile boolean on = true; private volatile Socket sock; private final Sink sink;
     private boolean hevc, started, told; private byte[] vps, sps, pps; private final ByteArrayOutputStream unit = new ByteArrayOutputStream(65536), part = new ByteArrayOutputStream(65536);
     private boolean key, joining; private long stamp = -1; private int seq = 1; private String session = "", control = "";
-    public Rtsp(Sink s) { sink = s; }
+    public Rtsp(Sink s) { this(s, null); }
+    public Rtsp(Sink s, Dial d) { sink = s; dial = d; }
     public void stop() { on = false; Socket s = sock; if (s != null) try { s.close(); } catch (IOException ignored) { } }
 
     /** 끊기거나 stop()을 부를 때까지 돌아오지 않는다 */
     public void run(String host, int port, String path) throws IOException {
-        Socket s = new Socket(); sock = s;
+        Socket s = dial == null ? new Socket() : dial.socket(); sock = s;
         try {
-            if (!on) return; s.setTcpNoDelay(true); s.connect(new InetSocketAddress(host, port), 5000); s.setSoTimeout(6000);
+            if (!on) return; s.setTcpNoDelay(true); s.connect(new InetSocketAddress(host, port), 4000); s.setSoTimeout(6000);
             DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 65536)); OutputStream out = s.getOutputStream(); String url = "rtsp://" + host + ":" + port + path;
             ask(out, "OPTIONS", url, ""); answer(in);
             ask(out, "DESCRIBE", url, "Accept: application/sdp\r\n"); Map<String, String> d = answer(in); need(d, "DESCRIBE"); String base = d.get("content-base"); sdp(d.get("body"), base == null || base.isEmpty() ? url : base, url);

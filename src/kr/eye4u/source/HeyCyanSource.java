@@ -20,8 +20,10 @@ import kr.eye4u.engine.Frame;
 public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     /** 실시간 영상이 안 됐으면 10분 동안은 바로 사진 방식으로 간다 */
     private static volatile long noLive = -1000000;
+    /** 사용자가 직접 시작을 눌렀으면 실시간 영상부터 다시 해 본다 */
+    public static void fresh() { noLive = -1000000; }
     private final Context ctx; private final Profile profile; private final boolean live; private final GlassesLink link; private final Handler h; private Listener l; private volatile boolean running;
-    private boolean linked, slow, asked; private int retry; private WifiLink wifi; private volatile String ip; private Rtsp rtsp; private volatile boolean flowing; private volatile boolean wantStill;
+    private boolean linked, slow, asked; private int retry; private volatile WifiLink wifi; private volatile String ip; private volatile Rtsp rtsp; private volatile boolean flowing; private volatile boolean wantStill;
     HeyCyanSource(Context c, Profile p, boolean guiding) { ctx = c.getApplicationContext(); profile = p; live = guiding; link = GlassesLink.get(ctx); h = link.h; }
 
     public static String saved(Context c) { return c.getSharedPreferences("s", Context.MODE_PRIVATE).getString("glasses", ""); }
@@ -36,13 +38,13 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         h.post(new Runnable() { public void run() { end(); link.detach(HeyCyanSource.this); } });
     }
     /** 실시간 영상을 끝낸다 */
-    private void end() { h.removeCallbacks(beat); h.removeCallbacks(late); if (rtsp != null) { rtsp.stop(); rtsp = null; } flowing = false; if (wifi != null) { link.send(Cyan.CONTROL, Cyan.LIVE_OFF); wifi.stop(); wifi = null; } }
+    private void end() { h.removeCallbacks(beat); h.removeCallbacks(late); if (rtsp != null) { rtsp.stop(); rtsp = null; } flowing = false; h.removeCallbacks(where); h.removeCallbacks(noAnswer); if (wifi != null) { link.live = false; link.send(Cyan.CONTROL, Cyan.LIVE_OFF); wifi.stop(); wifi = null; } }
 
     // ---------- 블루투스 ----------
     public void status(String s) { if (running) l.onStatus(s); }
     public void up() {
         if (!running) return; linked = true; link.send(Cyan.BATTERY, Cyan.ASK_BATTERY);
-        if (live) { if (SystemClock.elapsedRealtime() - noLive < 600000) goSlow(null); else goLive(); } if (asked) shoot();
+        if (live) { if (SystemClock.elapsedRealtime() - noLive < 600000) goSlow(null, "이전 실패"); else goLive(); } if (asked) shoot();
     }
     public void down(String why) { linked = false; if (!running) return; end(); if (shooting) still(null); running = false; link.detach(this); l.onError(why); }
     private int last; private boolean gate;
@@ -51,11 +53,16 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         if (p.cmd == Cyan.CONTROL) {
             if (p.data.length == 1 && p.at(0) == 3) { locked(); return; }
             if (p.at(0) != 2 || p.at(1) != 1) return; boolean no = p.at(3) == 0;
-            if (p.at(2) == 0x14 && wifi != null) { String w = Cyan.wifiName(p); if (w != null) wifi.wifiName(w); else if (no) { if (retry++ < 3) h.postDelayed(new Runnable() { public void run() { if (running && wifi != null && !flowing) link.send(Cyan.CONTROL, Cyan.LIVE_ON); } }, 2000); else goSlow("안경이 실시간 영상을 켜지 않았습니다"); } }
+            if (p.at(2) == 0x8A && wifi != null && !flowing) { goSlow("안경 배터리가 부족해 실시간 영상을 켤 수 없습니다", "B1"); return; }
+            if (p.at(2) == 0x14 && wifi != null) {
+                String w = Cyan.wifiName(p); if (w != null) wifi.wifiName(w); if (!no || w != null) { h.removeCallbacks(noAnswer); if (!lit) { lit = true; h.post(where); } }
+                else if (retry++ < 4) h.postDelayed(new Runnable() { public void run() { if (running && wifi != null && !flowing) link.send(Cyan.CONTROL, Cyan.LIVE_ON); } }, 2000); else goSlow("안경이 다른 일을 하는 중이라 실시간 영상을 켜지 못했습니다", "B2-" + p.at(4));
+            }
             if (p.at(2) == 6 && no && shooting) h.postDelayed(reshoot, 1200);
         } else if (p.cmd == Cyan.EVENT) {
             if (p.at(0) == 0x26 && p.at(1) == 1 && gate) { h.removeCallbacks(again); h.postDelayed(again, 500); }
             else if (p.at(0) == 8 && p.data.length >= 5) ip = p.at(1) + "." + p.at(2) + "." + p.at(3) + "." + p.at(4);
+            else if (p.at(0) == 9 && wifi != null) wifiError = p.at(1) + "." + p.at(2);
             else if (p.at(0) == 2 && shooting) {
                 int n = p.data.length >= 3 ? p.at(1) << 8 | p.at(2) : 1; if (n == 0) { h.removeCallbacks(reshoot); h.postDelayed(reshoot, 1200); return; }       // 셔터는 눌렸지만 사진이 없다
                 photo.reset(); taking = true; fast = p.at(5) == 1; link.send(Cyan.PHOTO, fast ? Cyan.PHOTO_FAST : Cyan.piece(0)); h.removeCallbacks(nudge); h.postDelayed(nudge, 1500);
@@ -108,26 +115,43 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private int turn() { return profile.json.optInt("rotate", 0); }
 
     // ---------- 실시간 영상 (Wi-Fi Direct) ----------
+    private boolean lit, again2; private String wifiError = ""; private volatile String lastBad = "";
     private void goLive() {
-        WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE); if (w != null && !w.isWifiEnabled()) { slow = true; l.onSlow("휴대폰의 와이파이가 꺼져 있어 실시간 영상을 받을 수 없습니다"); return; }
-        l.onStatus("안경 카메라를 켜는 중입니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); ip = null; retry = 0; link.send(Cyan.CONTROL, Cyan.LIVE_ON);
+        WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE); if (w != null && !w.isWifiEnabled()) { slow = true; l.onSlow("휴대폰의 와이파이가 꺼져 있어 실시간 영상을 받을 수 없습니다. 와이파이를 켜고 다시 시작해 주세요", "A1"); return; }
+        l.onStatus("안경의 실시간 영상을 켜는 중입니다. 30초쯤 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); ip = null; retry = 0; lit = again2 = false; wifiError = lastBad = ""; link.live = true; link.send(Cyan.CONTROL, Cyan.LIVE_ON);
         wifi = new WifiLink(ctx, link.name(), link.mac(), new WifiLink.Done() {
-            public void joined(final boolean host, final String hostIp) { h.post(new Runnable() { public void run() { h.removeCallbacks(late); h.postDelayed(late, 20000); beat.run(); open(host, hostIp, 0); } }); }
+            public void joined(final boolean host, final String hostIp) { h.post(new Runnable() { public void run() { if (wifi == null) return; h.removeCallbacks(late); h.postDelayed(late, 30000); beat.run(); open(host, hostIp, 0); } }); }
             public void gone() { h.post(new Runnable() { public void run() { if (running && flowing) broken(); } }); }
-        }); wifi.start(); h.postDelayed(late, 28000);
+        }); wifi.start(); h.postDelayed(late, 48000); h.postDelayed(noAnswer, 8000);
     }
-    private final Runnable late = new Runnable() { public void run() { if (running && !flowing && !slow) goSlow("안경의 실시간 영상에 연결하지 못했습니다"); } };
+    /** 안경은 켜는 데 4초쯤 걸린다. 두 배를 기다려도 답이 없으면 껐다가 한 번만 다시 켠다 */
+    private final Runnable noAnswer = new Runnable() { public void run() {
+        if (!running || wifi == null || lit || flowing) return; if (again2) { goSlow("안경 카메라가 응답하지 않습니다. 안경을 껐다 켜 주세요", "C1"); return; } again2 = true; link.send(Cyan.CONTROL, Cyan.LIVE_OFF);
+        h.postDelayed(new Runnable() { public void run() { if (running && wifi != null && !lit) { link.send(Cyan.CONTROL, Cyan.LIVE_ON); h.postDelayed(noAnswer, 8000); } } }, 2500);
+    } };
+    /** 안경이 스스로 주소를 알리지 않으면 물어본다 */
+    private final Runnable where = new Runnable() { public void run() { if (!running || wifi == null || ip != null || flowing) return; link.send(Cyan.CONTROL, Cyan.ASK_IP); h.postDelayed(this, 2000); } };
+    private final Runnable late = new Runnable() { public void run() {
+        if (!running || flowing || slow || wifi == null) return; int g = wifi.stage; String e = (wifi.bad >= 0 ? "-" + wifi.bad : "") + (wifiError.isEmpty() ? "" : "-" + wifiError);
+        if (g == 0) goSlow("휴대폰이 안경의 와이파이를 찾지 못했습니다", "D" + wifi.seen + e); else if (g == 1) goSlow("안경의 와이파이에 연결하지 못했습니다", "E" + e); else goSlow("안경에 연결했지만 영상이 오지 않습니다", "F" + (ip == null ? "0" : "1") + " " + lastBad);
+    } };
     private final Runnable beat = new Runnable() { public void run() { if (!running || wifi == null) return; link.send(Cyan.BEAT, Cyan.LIVE_BEAT); h.postDelayed(this, 5000); } };
-    private void goSlow(String why) { if (slow || !running) return; if (why != null) noLive = SystemClock.elapsedRealtime(); boolean was = wifi != null; end(); slow = true; final String s = why == null ? "" : why; h.postDelayed(new Runnable() { public void run() { if (running) l.onSlow(s); } }, was ? 2500 : 0); }      // 영상을 끈 직후에는 사진을 거절한다
+    private void goSlow(final String why, final String code) { if (slow || !running) return; if (why != null) noLive = SystemClock.elapsedRealtime(); boolean was = wifi != null; end(); slow = true; h.postDelayed(new Runnable() { public void run() { if (running) l.onSlow(why == null ? "" : why, code); } }, was ? 2500 : 0); }      // 영상을 끈 직후에는 사진을 거절한다
     private void broken() { flowing = false; running = false; end(); link.detach(this); l.onError("안경 영상이 끊겼습니다"); }
 
     /** 안경이 주소를 알려 줄 때까지 잠깐 기다렸다가 연다 */
     private void open(final boolean host, final String hostIp, final int waited) {
         if (!running || slow || wifi == null) return; if (ip == null && waited < (host ? 16 : 4)) { h.postDelayed(new Runnable() { public void run() { open(host, hostIp, waited + 1); } }, 400); return; }
-        final String to = ip != null ? ip : !host && hostIp != null ? hostIp : "192.168.49.49"; final Rtsp r = rtsp = new Rtsp(new Decoder());
+        final String to = ip != null ? ip : !host && hostIp != null ? hostIp : "192.168.49.49"; final WifiLink mine = wifi;
         new Thread("glasses-video") { @Override public void run() {
-            Exception bad = null; for (int i = 0; i < 4 && running && rtsp == r && !flowing; i++) { try { Thread.sleep(500); r.run(to, 8554, "/ch0"); } catch (Exception e) { bad = e; } }
-            decoderOff(); h.post(new Runnable() { public void run() { if (!running || rtsp != r) return; if (flowing) broken(); else goSlow("안경의 실시간 영상을 열지 못했습니다"); } });
+            // 길(안경 Wi-Fi로 나가는 방법)과 주소를 바꿔 가며, late가 끝낼 때까지 해 본다
+            for (int i = 0; running && wifi == mine && !flowing; i++) {
+                final int way = i; boolean old = i % 4 == 3; String at = ip != null ? ip : to; final String go = at;
+                Rtsp r = new Rtsp(new Decoder(), new Rtsp.Dial() { public java.net.Socket socket() throws java.io.IOException { return WifiLink.socket(ctx, go, way); } }); rtsp = r;
+                try { Thread.sleep(700); if (!running || wifi != mine) return; r.run(at, old ? 554 : 8554, old ? "/testH264VideoStreamer" : "/ch0"); } catch (Exception e) { String m = String.valueOf(e.getMessage()); lastBad = m.length() > 40 ? m.substring(0, 40) : m; }
+                decoderOff();
+            }
+            h.post(new Runnable() { public void run() { if (running && wifi == mine && flowing) broken(); } });
         } }.start();
     }
     private MediaCodec codec; private long pts;
@@ -146,7 +170,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         }
         private byte[] join(byte[]... a) { java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); for (byte[] b : a) { o.write(0); o.write(0); o.write(0); o.write(1); o.write(b, 0, b.length); } return o.toByteArray(); }
         public void picture(byte[] u, boolean key) {
-            MediaCodec c = codec; if (c == null || !running) return; int i = c.dequeueInputBuffer(100000);
+            MediaCodec c = codec; if (c == null || !running) return; if (!flowing) lastBad = "장면은 옴"; int i = c.dequeueInputBuffer(100000);
             if (i >= 0) { ByteBuffer b = c.getInputBuffer(i); b.clear(); boolean fit = u.length <= b.remaining(); if (fit) b.put(u); c.queueInputBuffer(i, 0, fit ? u.length : 0, pts += 33333, 0); }
             int o; while (running && (o = c.dequeueOutputBuffer(info, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER) {
                 if (o < 0) continue; flowing = true; boolean w = wantStill;

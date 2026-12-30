@@ -245,7 +245,7 @@ final class Pipeline implements VideoSource.Listener {
             ready = true;
             main.post(new Runnable() { public void run() {
                 if (!running) return;
-                source = SourceFactory.create(ctx, profile, true); far = source.patience() > 0; begun = !far;
+                kr.eye4u.source.HeyCyanSource.fresh(); source = SourceFactory.create(ctx, profile, true); far = source.patience() > 0; begun = !far;
                 if (begun && !ui.talking()) say("안내를 시작합니다");
                 source.start(Pipeline.this); watchLight();
                 main.postDelayed(watch, 300); main.postDelayed(battery, 6000);
@@ -281,10 +281,10 @@ final class Pipeline implements VideoSource.Listener {
     private boolean retrying; private int stops;
 
     // ---------- 안경: 연결 안내와, 실시간 영상이 안 될 때의 사진 안내 ----------
-    private volatile boolean far, begun = true, slow, auto; private volatile long shotAt; private String lastGlance = ""; private long glanceSaid;
+    private String slowInfo = ""; private volatile boolean far, begun = true, slow, auto; private volatile long shotAt; private String lastGlance = ""; private long glanceSaid;
     @Override public void onStatus(final String s) { main.post(new Runnable() { public void run() { if (running && !ui.talking()) say(s); else if (running) ui.onSaid(s); } }); }
-    @Override public void onSlow(final String why) { main.post(new Runnable() { public void run() {
-        if (!running || slow) return; slow = seenFrame = begun = true; shotAt = SystemClock.elapsedRealtime();
+    @Override public void onSlow(final String why, final String code) { main.post(new Runnable() { public void run() {
+        if (!running || slow) return; slow = seenFrame = begun = true; slowInfo = "사진 방식 · 영상 번호 " + code; ui.onInfo(slowInfo); if (records != null) records.used("안경 실시간 영상", "실패 " + code + " " + why); shotAt = SystemClock.elapsedRealtime();
         say((why.isEmpty() ? "" : why + ". ") + "대신 몇 초마다 사진을 찍어 알려 드립니다. 다가오는 것은 알려 드리지 못하니 멈춰 서서 쓰세요"); main.removeCallbacks(shots); main.postDelayed(shots, 6000);
     } }); }
     private final Runnable shots = new Runnable() { public void run() {

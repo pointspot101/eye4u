@@ -25,6 +25,8 @@ final class GlassesLink {
     final Handler h; private final Context ctx; private Owner owner; private String mac; private BluetoothGatt gatt; private BluetoothGattCharacteristic out; private boolean ready, mtuDone; private int gen, tries; private boolean bonded;
     /** 암호화된 연결인가. 안경이 알려 준다. -1 모름, 0 아님, 1 맞음 */
     int crypt = -1;
+    /** 실시간 영상을 원하는가. 안경은 켜지는 중(4초쯤)에 받은 끄기 명령을 잃어버려 카메라가 켜진 채 남으므로, 늦게 켜졌다고 답하면 다시 끈다 */
+    boolean live;
     private final Cyan.Joiner joiner = new Cyan.Joiner(); private final ArrayDeque<byte[]> line = new ArrayDeque<byte[]>(); private boolean sending;
     private GlassesLink(Context c) { ctx = c; HandlerThread t = new HandlerThread("glasses"); t.start(); h = new Handler(t.getLooper()); }
 
@@ -101,6 +103,6 @@ final class GlassesLink {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) { if (my == gen) { h.removeCallbacks(sent); sent.run(); } }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v) { got(v); }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) { if (Build.VERSION.SDK_INT < 33) got(c.getValue()); }
-        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) { if (p.cmd == Cyan.EVENT && p.at(0) == 0x26) crypt = p.at(1); if (owner != null) owner.packet(p); } }
+        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) { if (p.cmd == Cyan.EVENT && p.at(0) == 0x26) crypt = p.at(1); if (!live && p.cmd == Cyan.CONTROL && p.at(0) == 2 && p.at(1) == 1 && p.at(2) == 0x14 && p.at(3) != 0) send(Cyan.CONTROL, Cyan.LIVE_OFF); if (owner != null) owner.packet(p); } }
     }
 }

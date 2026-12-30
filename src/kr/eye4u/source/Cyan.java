@@ -17,7 +17,7 @@ public final class Cyan {
     private Cyan() {}
 
     public static byte[] shoot(int quality) { return new byte[]{2, 1, 6, (byte) quality, (byte) quality}; }
-    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
+    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ASK_IP = {2, 3}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
     public static byte[] piece(int i) { return new byte[]{1, (byte) i, (byte) (i >> 8)}; }
 
     static int crc(byte[] b, int from, int to) {
@@ -74,7 +74,7 @@ public final class Cyan {
     /** Wi-Fi Direct로 보이는 기기가 내 안경인가. 남의 기기에 연결하지 않도록 이름이나 주소가 맞아야 한다 */
     public static boolean mine(String peer, String peerMac, String name, String mac, String wifi) {
         if (peer == null) peer = ""; String p = peer.toUpperCase(java.util.Locale.ROOT), m = mac == null ? "" : mac.replace(":", "").toUpperCase(java.util.Locale.ROOT);
-        if (m.length() == 12 && (p.replaceAll("[:_\\- ]", "").contains(m.substring(6)) || peerMac != null && peerMac.replace(":", "").toUpperCase(java.util.Locale.ROOT).endsWith(m.substring(2)))) return true;
+        if (m.length() == 12 && (p.endsWith("_" + m.substring(8)) || p.replaceAll("[:_\\- ]", "").contains(m.substring(6)) || peerMac != null && peerMac.replace(":", "").toUpperCase(java.util.Locale.ROOT).endsWith(m.substring(2)))) return true;
         if (wifi != null && wifi.length() >= 4 && (p.equals(wifi.toUpperCase(java.util.Locale.ROOT)) || peer.length() >= 4 && wifi.toUpperCase(java.util.Locale.ROOT).endsWith(p))) return true;
         return name != null && name.length() >= 4 && p.contains(name.toUpperCase(java.util.Locale.ROOT));
     }
