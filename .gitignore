@@ -1,0 +1,12 @@
+out/
+assets/models/
+assets/licenses/
+third_party/jniLibs/
+third_party/sdk/
+v412/
+__pycache__/
+node_modules/
+*.keystore
+*.jks
+.env
+.dev.vars

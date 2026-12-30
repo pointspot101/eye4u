@@ -1,0 +1,11 @@
+import java.nio.file.*; import java.util.*; import org.opencv.core.*; import org.opencv.imgcodecs.Imgcodecs; import kr.eye4u.engine.*;
+/** 물어보기: 365종 모델의 답을 예전 방식과 나란히 본다 */
+public class WideTest { static int fail=0; static void ok(boolean c,String m){System.out.println((c?"통과 ":"실패 ")+m);if(!c)fail++;}
+  public static void main(String[] z)throws Exception{ System.loadLibrary("opencv_java4120"); Outliner o=new Outliner(Files.readAllBytes(Paths.get("assets/models/outline.onnx"))); Wide w=new Wide(Files.readAllBytes(Paths.get("assets/models/wide.onnx"))); Detector d=new Detector(Files.readAllBytes(Paths.get("assets/models/yolox_tiny.onnx"))); Calendar c=new GregorianCalendar(2026,11,30,15,5); long t1=0; int n=0; Scene desk=null; Mat dm=null;
+    for(String f:"desk.png,sun.jpg,dv10.jpg,da8.png,cats.png,dv11.jpg,da3.png,da11.png,dep1.jpg,dv08.jpg,dv13.jpg,mm.jpg,pd000000087038.jpg,da5.png,../t_bus.jpg,../t_dog.jpg".split(",")){ Mat m=Imgcodecs.imread("../dl/in/"+f); if(m.empty())continue; double k=Math.max(m.cols(),m.rows())*.78; n++;
+      long t=System.nanoTime(); Scene s=w.look(m,o,k,0,null); t1+=System.nanoTime()-t; if(f.equals("desk.png")){desk=s;dm=m;} System.out.println(f+"\n   이전: "+Answer.looked("앞에 뭐 있어",Scene.look(d,o,m,k,0),c,0)+"\n   지금: "+Answer.looked("앞에 뭐 있어",s,c,0)); }
+    System.out.println("평균 "+t1/n/1000000+"ms");
+    if(desk!=null){ String r=Answer.looked("앞에 뭐야",desk,c,0); ok(r.contains("모니터")&&!r.contains("텔레비전")&&r.contains("책상")&&!r.contains("사람"),"책상 사진"); for(String q:new String[]{"책상 어디 있어","의자 있어?","마우스 어디 있어","서랍장 있어?","거울 있어?","가방 있어"}) System.out.println("   "+q+" → "+Answer.looked(q,w.look(dm,o,747,0,Answer.asked(q)),c,0)); }
+    for(Scalar g:new Scalar[]{new Scalar(180,185,190),new Scalar(60,60,60),new Scalar(255,255,255)}){ boolean only=true; for(Scene.Item i:w.look(new Mat(960,720,CvType.CV_8UC3,g),o,700,0,null).items) if(!i.name.equals("벽")) only=false; ok(only,"빈 화면에서 물건을 지어내지 않음"); }
+    ok(Wide.NAMES.size()>330,"이름 "+Wide.NAMES.size()+"가지"); ok("거울".equals(Task.of("거울 찾아줘").unknown),"실시간으로 못 찾는 것은 사진으로"); ok(Task.of("의자 찾아줘").unknown==null,"의자는 실시간");
+    for(String x:new String[]{"이거 가지고 뭐 해","지금 몇 시야"}) ok(Answer.asked(x)==null,"엉뚱한 이름으로 듣지 않음: "+x); System.exit(fail); }}
