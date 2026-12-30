@@ -13,11 +13,11 @@ import java.util.TreeMap;
  */
 public final class Cyan {
     public static final String SERVICE = "de5bf728-d711-4e47-af26-65e3012a5dc7", NOTIFY = "de5bf729-d711-4e47-af26-65e3012a5dc7", WRITE = "de5bf72a-d711-4e47-af26-65e3012a5dc7";
-    public static final int CONTROL = 0x41, BATTERY = 0x42, BEAT = 0x45, EVENT = 0x73, PHOTO = 0xFD;
+    public static final int CONTROL = 0x41, BATTERY = 0x42, BEAT = 0x45, SECURE = 0x69, EVENT = 0x73, PHOTO = 0xFD;
     private Cyan() {}
 
     public static byte[] shoot(int quality) { return new byte[]{2, 1, 6, (byte) quality, (byte) quality}; }
-    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
+    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
     public static byte[] piece(int i) { return new byte[]{1, (byte) i, (byte) (i >> 8)}; }
 
     static int crc(byte[] b, int from, int to) {

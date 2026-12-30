@@ -54,7 +54,8 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
             if (p.at(2) == 0x14 && wifi != null) { String w = Cyan.wifiName(p); if (w != null) wifi.wifiName(w); else if (no) { if (retry++ < 3) h.postDelayed(new Runnable() { public void run() { if (running && wifi != null && !flowing) link.send(Cyan.CONTROL, Cyan.LIVE_ON); } }, 2000); else goSlow("안경이 실시간 영상을 켜지 않았습니다"); } }
             if (p.at(2) == 6 && no && shooting) h.postDelayed(reshoot, 1200);
         } else if (p.cmd == Cyan.EVENT) {
-            if (p.at(0) == 8 && p.data.length >= 5) ip = p.at(1) + "." + p.at(2) + "." + p.at(3) + "." + p.at(4);
+            if (p.at(0) == 0x26 && p.at(1) == 1 && gate) { h.removeCallbacks(again); h.postDelayed(again, 500); }
+            else if (p.at(0) == 8 && p.data.length >= 5) ip = p.at(1) + "." + p.at(2) + "." + p.at(3) + "." + p.at(4);
             else if (p.at(0) == 2 && shooting) {
                 int n = p.data.length >= 3 ? p.at(1) << 8 | p.at(2) : 1; if (n == 0) { h.removeCallbacks(reshoot); h.postDelayed(reshoot, 1200); return; }       // 셔터는 눌렸지만 사진이 없다
                 photo.reset(); taking = true; fast = p.at(5) == 1; link.send(Cyan.PHOTO, fast ? Cyan.PHOTO_FAST : Cyan.piece(0)); h.removeCallbacks(nudge); h.postDelayed(nudge, 1500);
@@ -67,13 +68,22 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     }
     private boolean fast;      // 안경이 조각을 이어서 다 보내는 방식
     private void battery(int n) { if (n >= 0 && n <= 100 && n <= 20 && (last == 0 || n <= last - 10)) { last = n; l.onStatus("안경 배터리가 " + n + "퍼센트 남았습니다"); } }
-    /** 등록되지 않은 휴대폰의 명령을 받지 않는 안경 */
+    /**
+     * 안경이 카메라 명령을 받지 않는다(0x03). 이유는 둘이다.
+     * 1) 블루투스가 암호화되지 않음: 여기서 등록이나 암호화를 청하고 다시 해 본다.
+     * 2) 전원을 켠 뒤 제조사 앱이 아직 잠금을 풀지 않음: 사용자가 HeyCyan 앱을 한 번 열어야 한다. 인증을 흉내 내지 않는다.
+     */
     private void locked() {
-        if (gate) return; gate = true; final boolean b = link.bond(); if (b) l.onStatus("휴대폰에 블루투스 등록 창이 나오면 허용을 눌러 주세요");
-        h.postDelayed(new Runnable() { public void run() {
-            if (!running) return; gate = false; if (!b) { running = false; end(); if (shooting) still(null); link.detach(HeyCyanSource.this); l.onError("이 안경은 제조사 앱의 인증을 거쳐야 카메라를 열어 줍니다. 지금은 연결할 수 없습니다"); return; }
-            if (live && !slow && !flowing) link.send(Cyan.CONTROL, Cyan.LIVE_ON); if (shooting) shoot();
-        } }, b ? 9000 : 0);
+        if (gate) return; if (secured || link.crypt == 1) { refuse(); return; }
+        gate = secured = true; boolean asked = !link.registered() && link.bond();
+        if (asked) l.onStatus("휴대폰에 블루투스 등록 창이 나오면 허용을 눌러 주세요"); else link.send(Cyan.SECURE, Cyan.ENCRYPT);
+        h.postDelayed(again, asked ? 12000 : 5000);
+    }
+    private boolean secured;
+    private final Runnable again = new Runnable() { public void run() { h.removeCallbacks(this); if (!running || !gate) return; gate = false; if (live && !slow && !flowing) link.send(Cyan.CONTROL, Cyan.LIVE_ON); if (shooting) shoot(); } };
+    private void refuse() {
+        boolean plain = link.crypt == 0; end(); if (shooting) still(null); running = false; link.drop();      // HeyCyan 앱이 바로 붙을 수 있게 놓아준다
+        l.onError("안경이 잠겨 있습니다. HeyCyan 앱을 열어 안경이 연결되면, 그 앱을 완전히 닫고 여기서 다시 눌러 주세요. 안경을 껐다 켤 때마다 한 번 해야 합니다" + (plain ? ". 확인 번호 2" : ". 확인 번호 1"));
     }
 
     // ---------- 사진 (블루투스) ----------

@@ -23,6 +23,8 @@ final class GlassesLink {
     private static final UUID SVC = UUID.fromString(Cyan.SERVICE), IN = UUID.fromString(Cyan.NOTIFY), OUT = UUID.fromString(Cyan.WRITE), CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int TRIES = 4;
     final Handler h; private final Context ctx; private Owner owner; private String mac; private BluetoothGatt gatt; private BluetoothGattCharacteristic out; private boolean ready, mtuDone; private int gen, tries; private boolean bonded;
+    /** 암호화된 연결인가. 안경이 알려 준다. -1 모름, 0 아님, 1 맞음 */
+    int crypt = -1;
     private final Cyan.Joiner joiner = new Cyan.Joiner(); private final ArrayDeque<byte[]> line = new ArrayDeque<byte[]>(); private boolean sending;
     private GlassesLink(Context c) { ctx = c; HandlerThread t = new HandlerThread("glasses"); t.start(); h = new Handler(t.getLooper()); }
 
@@ -50,7 +52,7 @@ final class GlassesLink {
     private void open() {
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE); BluetoothAdapter a = bm == null ? null : bm.getAdapter();
         if (a == null || !a.isEnabled()) { lost("블루투스가 꺼져 있습니다. 블루투스를 켜고 다시 시작해 주세요"); return; }
-        final int my = ++gen; tries++; ready = mtuDone = false; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다");
+        final int my = ++gen; tries++; ready = mtuDone = false; crypt = -1; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다");
         try { gatt = a.getRemoteDevice(mac).connectGatt(ctx, false, new Back(my), BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, h); } catch (RuntimeException e) { gatt = null; }
         if (gatt == null) { again(my); return; }
         h.postDelayed(new Runnable() { public void run() { if (my == gen && !ready) again(my); } }, 12000);
@@ -61,7 +63,11 @@ final class GlassesLink {
     }
     private void lost(String why) { Owner o = owner; shut(); if (o != null) o.down(why); }
     private void close() { ready = false; out = null; BluetoothGatt g = gatt; gatt = null; if (g != null) try { g.disconnect(); g.close(); } catch (RuntimeException ignored) { } }
-    private void shut() { gen++; close(); line.clear(); }
+    /** 다른 앱이 안경에 붙을 수 있게 바로 놓아준다 */
+    void drop() { owner = null; h.removeCallbacks(rest); shut(); }
+    /** 휴대폰에 이미 등록된 안경인가 */
+    boolean registered() { try { return gatt != null && gatt.getDevice().getBondState() == BluetoothDevice.BOND_BONDED; } catch (RuntimeException e) { return false; } }
+    private void shut() { bonded = false; gen++; close(); line.clear(); }
 
     /** 암호화된 연결을 요구하는 안경이면 휴대폰에 등록(페어링)을 청한다. 한 번만 한다 */
     boolean bond() {
@@ -95,6 +101,6 @@ final class GlassesLink {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) { if (my == gen) { h.removeCallbacks(sent); sent.run(); } }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v) { got(v); }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) { if (Build.VERSION.SDK_INT < 33) got(c.getValue()); }
-        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) if (owner != null) owner.packet(p); }
+        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) { if (p.cmd == Cyan.EVENT && p.at(0) == 0x26) crypt = p.at(1); if (owner != null) owner.packet(p); } }
     }
 }
