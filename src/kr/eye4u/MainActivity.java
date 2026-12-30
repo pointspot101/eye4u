@@ -231,9 +231,19 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         ask.setText(ears.on() ? "듣는 중" : "물어보기"); panel.listening(ears.on());
         go.setText(on ? "멈춤" : "시작"); go.setTextColor(on ? 0xFFFFFFFF : 0xFF101418);
         go.setBackground(round(on ? 0xFFB3261E : 0xFFFFD54A, dp(16)));
-        device.setText(profiles.isEmpty() ? "기종 없음" : "기기: " + (glasses() ? sp.getString("glassesName", "안경") : profiles.get(chosen).name)); device.setEnabled(!on && !looking);
+        device.setText(deviceLabel()); device.setEnabled(!on && !looking);
         if (on || looking || reading) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        main.removeCallbacks(statusTick); if (glasses() && (pipe != null || kr.eye4u.source.HeyCyanSource.connected(this))) main.postDelayed(statusTick, 2500);
     }
+    /** 기기 버튼에 안경 연결 상태와 배터리를 보여 준다 */
+    private String deviceLabel() {
+        if (profiles.isEmpty()) return "기종 없음";
+        if (!glasses()) return "기기: " + profiles.get(chosen).name;
+        String nm = sp.getString("glassesName", "안경"); if (nm.length() > 14) nm = nm.substring(0, 14);
+        if (kr.eye4u.source.HeyCyanSource.connected(this)) { int b = kr.eye4u.source.HeyCyanSource.batteryPct(this); return "기기: " + nm + " · 연결됨" + (b >= 0 ? " · 배터리 " + b + "%" : ""); }
+        return "기기: " + nm + (pipe != null ? " · 연결 중" : "");
+    }
+    private final Runnable statusTick = new Runnable() { public void run() { if (!visible) return; device.setText(deviceLabel()); if (glasses() && (pipe != null || kr.eye4u.source.HeyCyanSource.connected(MainActivity.this))) main.postDelayed(this, 2500); } };
 
     private void choose() {
         String[] n = new String[profiles.size()];

@@ -27,6 +27,10 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     HeyCyanSource(Context c, Profile p, boolean guiding) { ctx = c.getApplicationContext(); profile = p; live = guiding; link = GlassesLink.get(ctx); h = link.h; }
 
     public static String saved(Context c) { return c.getSharedPreferences("s", Context.MODE_PRIVATE).getString("glasses", ""); }
+    /** 안경이 지금 블루투스로 연결돼 있는가(화면 표시용) */
+    public static boolean connected(Context c) { return GlassesLink.get(c).ready(); }
+    /** 안경 배터리 퍼센트, 모르면 -1(화면 표시용) */
+    public static int batteryPct(Context c) { return GlassesLink.get(c).battery(); }
     public int patience() { return 30000; }
     public void calm(boolean on) { }
     public boolean light(boolean t, boolean n) { return !t; }
