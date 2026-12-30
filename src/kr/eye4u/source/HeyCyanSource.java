@@ -114,9 +114,15 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private boolean lit, again2; private String wifiError = ""; private volatile String lastBad = "";
     private void goLive() {
         WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE); if (w != null && !w.isWifiEnabled()) { slow = true; l.onSlow("휴대폰의 와이파이가 꺼져 있어 실시간 영상을 받을 수 없습니다. 와이파이를 켜고 다시 시작해 주세요", "A1"); return; }
-        l.onStatus("안경의 실시간 영상을 켜는 중입니다. 30초쯤 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); hot = false; first = ""; turnOn(); wifi.start();
         liveStart = SystemClock.elapsedRealtime(); h.removeCallbacks(tick); h.post(tick);
+        // 지난번에 핫스팟 방식으로 됐으면 Wi-Fi Direct(40초)를 건너뛰고 바로 핫스팟부터 한다
+        if (android.os.Build.VERSION.SDK_INT >= 29 && ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getBoolean("liveHot", false)) {
+            l.onStatus("안경 영상을 켜는 중입니다. 휴대폰에 안경 와이파이 연결 창이 나오면 연결을 눌러 주세요"); goHot("기억"); return;
+        }
+        l.onStatus("안경의 실시간 영상을 켜는 중입니다. 20초쯤 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); hot = false; first = ""; turnOn(); wifi.start();
     }
+    /** 어느 방식(핫스팟/Wi-Fi Direct)으로 영상이 됐는지 기억해 다음엔 그 방식부터 쓴다 */
+    private void won() { try { ctx.getSharedPreferences("s", Context.MODE_PRIVATE).edit().putBoolean("liveHot", hot).apply(); } catch (Throwable ignored) { } }
     /** 영상이 안 뜨는 동안 화면 아래에 지금 어디까지 됐는지 숫자로 보여 준다(진단) */
     private long liveStart;
     private final Runnable tick = new Runnable() { public void run() {
@@ -146,7 +152,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         wifi = new WifiLink(ctx, link.name(), link.mac(), new WifiLink.Done() {
             public void joined(final boolean host, final String hostIp) { h.post(new Runnable() { public void run() { if (wifi == null) return; h.removeCallbacks(late); h.postDelayed(late, 30000); beat.run(); open(host, hostIp, 0); } }); }
             public void gone() { h.post(new Runnable() { public void run() { if (running && flowing) broken(); } }); }
-        }); h.postDelayed(late, hot ? 60000 : 40000); h.postDelayed(noAnswer, 8000);
+        }); h.postDelayed(late, hot ? 60000 : 15000); h.postDelayed(noAnswer, 8000);
     }
     /** 안경은 켜는 데 4초쯤 걸린다. 두 배를 기다려도 답이 없으면 껐다가 한 번만 다시 켠다 */
     private final Runnable noAnswer = new Runnable() { public void run() {
@@ -199,7 +205,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
             MediaCodec c = codec; if (c == null || !running) return; if (!flowing) lastBad = "장면은 옴"; int i = c.dequeueInputBuffer(100000);
             if (i >= 0) { ByteBuffer b = c.getInputBuffer(i); b.clear(); boolean fit = u.length <= b.remaining(); if (fit) b.put(u); c.queueInputBuffer(i, 0, fit ? u.length : 0, pts += 33333, 0); }
             int o; while (running && (o = c.dequeueOutputBuffer(info, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER) {
-                if (o < 0) continue; flowing = true; boolean w = wantStill;
+                if (o < 0) continue; if (!flowing) { flowing = true; won(); } boolean w = wantStill;
                 if (w || l.want()) { Image im = c.getOutputImage(o); if (im != null) try { Frame f = frame(im); if (w) { wantStill = false; l.onStill(f); } l.onFrame(f); } finally { im.close(); } }
                 c.releaseOutputBuffer(o, false);
             }

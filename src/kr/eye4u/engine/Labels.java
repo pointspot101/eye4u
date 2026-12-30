@@ -38,7 +38,7 @@ public final class Labels {
         T[63] = new Info("노트북", FIND, 0.24, 0.34, 0.45f);
         T[65] = new Info("리모컨", FIND, 0.18, 0.05, 0.40f);
         T[66] = new Info("키보드", FIND, 0.15, 0.45, 0.45f);
-        T[67] = new Info("휴대폰", FIND, 0.15, 0.075, 0.40f);
+        T[67] = new Info("휴대폰", FIND, 0.15, 0.075, 0.55f);   // 벽걸이 기기(온도조절기·인터폰 등)를 휴대폰으로 오인하지 않게 기준을 높임
         T[71] = new Info("세면대", FIND, 0.20, 0.50, 0.45f);
         T[72] = new Info("냉장고", FIND, 1.70, 0.80, 0.45f);
         T[73] = new Info("책", FIND, 0.23, 0.16, 0.45f);
