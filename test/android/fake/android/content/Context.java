@@ -1,0 +1,1 @@
+package android.content; public class Context { public static final int MODE_PRIVATE=0; public static final String WIFI_SERVICE="wifi"; public Context getApplicationContext(){return this;} public Object getSystemService(String s){return null;} public SharedPreferences getSharedPreferences(String n,int m){return (k,d)->"10:20:30:AA:BB:CC";} }

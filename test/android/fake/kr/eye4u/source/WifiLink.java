@@ -1,0 +1,1 @@
+package kr.eye4u.source; class WifiLink { interface Done { void joined(boolean h,String ip); void gone(); } static boolean works; Done d; WifiLink(android.content.Context c,String n,String m,Done d){this.d=d;} void wifiName(String w){} void start(){ if(works)new Thread(()->{try{Thread.sleep(200);}catch(Exception e){}d.joined(false,"127.0.0.1");}).start(); } void stop(){} }

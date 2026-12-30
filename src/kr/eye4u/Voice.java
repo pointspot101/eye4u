@@ -38,6 +38,8 @@ final class Voice {
         });
     }
     boolean ok() { return ok; }
+    /** 무엇이든 말하는 중인가 */
+    boolean busy() { try { return ok && tts.isSpeaking(); } catch (RuntimeException e) { return false; } }
     private void over(String id) { if (id != null && id.equals("a" + answerNo)) answering = false; }
     /** 질문에 대한 답을 읽는 중인가 (이때는 급하지 않은 안내를 미룬다) */
     boolean answering() { return answering && ok && android.os.SystemClock.elapsedRealtime() < answerLimit; }

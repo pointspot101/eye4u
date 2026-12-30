@@ -18,6 +18,8 @@ import android.os.PowerManager;
 public final class GuideService extends Service {
     static final String ASK = "ask", STOP = "stop";
     private static volatile boolean on, pending, cancel;
+    /** 안경을 쓰면 휴대폰 카메라가 아니라 연결된 기기를 쓴다 */
+    static volatile boolean glasses;
     private PowerManager.WakeLock lock;
     static boolean running() { return on; }
 
@@ -38,10 +40,10 @@ public final class GuideService extends Service {
                 .setOngoing(true).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
                 .addAction(action("물어보기", ASK, 1)).addAction(action("멈춤", STOP, 2)).build();
             if (Build.VERSION.SDK_INT >= 30) {
-                int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+                int base = glasses ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA, t = base;
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) t |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 if (Records.allowed(this) && getSharedPreferences("s", MODE_PRIVATE).getInt("log", 0) == Records.WITH_GPS) t |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
-                try { startForeground(7, n, t); } catch (RuntimeException e) { startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA); }
+                try { startForeground(7, n, t); } catch (RuntimeException e) { startForeground(7, n, base); }
             } else startForeground(7, n);
             pending = false; if (cancel) { cancel = false; stopSelf(); return START_NOT_STICKY; }
             on = true;

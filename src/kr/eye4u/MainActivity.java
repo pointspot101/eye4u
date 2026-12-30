@@ -53,6 +53,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         sp = getSharedPreferences("s", MODE_PRIVATE); sp.edit().remove("key").apply();      // 예전에 넣은 Gemini 키는 더 쓰지 않으므로 지운다
         try { profiles = Profile.loadAll(this); } catch (Exception e) { Toast.makeText(this, "기종 목록을 읽지 못했습니다", Toast.LENGTH_LONG).show(); }
+        for (int i = 0; i < profiles.size(); i++) if (profiles.get(i).ready() && profiles.get(i).family.equals(sp.getString("device", ""))) chosen = i;
         records = new Records(this, sp); records.used("앱", "열림");
         live = this; keep = sp.getInt("keep", KEEP_SOUND);      // 음성이 기본이므로 화면을 꺼도 이어진다
         ears = new Ears(this);
@@ -95,14 +96,14 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private List<String> missing() {
         List<String> m = new ArrayList<String>();
         if (!has(Manifest.permission.CAMERA)) m.add("카메라"); if (!has(Manifest.permission.RECORD_AUDIO)) m.add("마이크"); if (!Records.allowed(this)) m.add("위치");
-        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) m.add("알림"); if (!Settings.canDrawOverlays(this)) m.add("다른 앱 위에 표시");
+        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) m.add("알림"); if (!near().isEmpty()) m.add("근처 기기"); if (!Settings.canDrawOverlays(this)) m.add("다른 앱 위에 표시");
         return m;
     }
     private static String join(List<String> l) { StringBuilder b = new StringBuilder(); for (String x : l) b.append(b.length() == 0 ? "" : ", ").append(x); return b.toString(); }
     private void setup() {
         manual = false; if (missing().isEmpty()) { sp.edit().putBoolean("setup", true).apply(); return; }
         new android.app.AlertDialog.Builder(this).setTitle("권한을 한 번에 받겠습니다").setCancelable(false)
-            .setMessage("카메라: 앞에 있는 사람과 물체를 봅니다. 꼭 필요합니다.\n마이크: 음성 질문과 통역에 씁니다.\n위치: 감지 기록에 GPS 위치를 남기도록 고른 때에만 씁니다.\n알림: 다른 앱을 쓰는 동안 안내 중임을 보여 줍니다.\n다른 앱 위에 표시: 플로팅 창에 씁니다.\n\n다음을 누르면 차례로 묻습니다. 거부해도 앱은 열리고, 그 기능만 쓸 수 없습니다.")
+            .setMessage("카메라: 앞에 있는 사람과 물체를 봅니다. 꼭 필요합니다.\n마이크: 음성 질문과 통역에 씁니다.\n위치: 감지 기록에 GPS 위치를 남기도록 고른 때에만 씁니다.\n알림: 다른 앱을 쓰는 동안 안내 중임을 보여 줍니다.\n근처 기기: 스마트 글라스를 블루투스와 Wi-Fi로 연결합니다.\n다른 앱 위에 표시: 플로팅 창에 씁니다.\n\n다음을 누르면 차례로 묻습니다. 거부해도 앱은 열리고, 그 기능만 쓸 수 없습니다.")
             .setPositiveButton("다음", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { askAll(); } }).show();
     }
     private void askAll() {
@@ -110,6 +111,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         if (!has(Manifest.permission.CAMERA)) p.add(Manifest.permission.CAMERA); if (!has(Manifest.permission.RECORD_AUDIO)) p.add(Manifest.permission.RECORD_AUDIO);
         if (!Records.allowed(this)) { p.add(Manifest.permission.ACCESS_FINE_LOCATION); p.add(Manifest.permission.ACCESS_COARSE_LOCATION); }
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) p.add(Manifest.permission.POST_NOTIFICATIONS);
+        for (String x : near()) if (!p.contains(x)) p.add(x);
         if (p.isEmpty()) askedAll(); else requestPermissions(p.toArray(new String[0]), 7);
     }
     private void askedAll() {
@@ -228,7 +230,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         ask.setText(ears.on() ? "듣는 중" : "물어보기"); panel.listening(ears.on());
         go.setText(on ? "멈춤" : "시작"); go.setTextColor(on ? 0xFFFFFFFF : 0xFF101418);
         go.setBackground(round(on ? 0xFFB3261E : 0xFFFFD54A, dp(16)));
-        device.setText(profiles.isEmpty() ? "기종 없음" : "기기: " + profiles.get(chosen).name); device.setEnabled(!on && !looking);
+        device.setText(profiles.isEmpty() ? "기종 없음" : "기기: " + (glasses() ? sp.getString("glassesName", "안경") : profiles.get(chosen).name)); device.setEnabled(!on && !looking);
         if (on || looking || reading) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -238,8 +240,52 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         new android.app.AlertDialog.Builder(this).setTitle("사용 기기").setItems(n, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 Profile p = profiles.get(w);
-                if (p.ready()) { chosen = w; refresh(); } else { onSaid(p.name + "는 아직 준비 중입니다. " + p.note); voice.say(said.getText().toString()); }
+                if (p.ready()) { chosen = w; sp.edit().putString("device", p.family).apply(); refresh(); if (glasses()) find(null); else reply("", "휴대폰 카메라를 씁니다"); } else { onSaid(p.name + "는 아직 준비 중입니다. " + p.note); voice.say(said.getText().toString()); }
             } }).show();
+    }
+
+    // ---------- 스마트 글라스 고르기 ----------
+    private boolean glasses() { return !profiles.isEmpty() && profiles.get(chosen).family.equals("heycyan"); }
+    /** 안경 연결에 필요하지만 아직 허용하지 않은 권한 */
+    private List<String> near() {
+        List<String> p = new ArrayList<String>(), a = new ArrayList<String>();
+        if (Build.VERSION.SDK_INT >= 31) { a.add(Manifest.permission.BLUETOOTH_SCAN); a.add(Manifest.permission.BLUETOOTH_CONNECT); }
+        if (Build.VERSION.SDK_INT >= 33) a.add(Manifest.permission.NEARBY_WIFI_DEVICES); else a.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        for (String x : a) if (!has(x)) p.add(x); return p;
+    }
+    private Runnable afterNear;
+    /** 쓸 카메라의 준비가 끝났는가. 아니면 필요한 것을 묻고, 되면 next를 이어서 한다 */
+    private boolean cameraReady(Runnable next) {
+        if (!glasses()) return true;
+        if (!near().isEmpty()) { afterNear = next; requestPermissions(near().toArray(new String[0]), 8); return false; }
+        if (kr.eye4u.source.HeyCyanSource.saved(this).isEmpty()) { if (visible) find(next); else reply("", "앱을 열어 안경을 먼저 골라 주세요"); return false; }
+        return true;
+    }
+    private void find(final Runnable next) {
+        if (!near().isEmpty()) { afterNear = new Runnable() { public void run() { find(next); } }; requestPermissions(near().toArray(new String[0]), 8); return; }
+        android.bluetooth.BluetoothManager bm = (android.bluetooth.BluetoothManager) getSystemService(BLUETOOTH_SERVICE); final android.bluetooth.BluetoothAdapter a = bm == null ? null : bm.getAdapter();
+        if (a == null) { reply("", "이 휴대폰은 블루투스를 쓸 수 없습니다"); return; }
+        if (!a.isEnabled()) { reply("", "블루투스를 켠 뒤 다시 골라 주세요"); try { startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)); } catch (RuntimeException ignored) { } return; }
+        final List<String> macs = new ArrayList<String>(), sure = new ArrayList<String>(); final android.widget.ArrayAdapter<String> names = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1);
+        try { for (android.bluetooth.BluetoothDevice d : a.getBondedDevices()) if (d.getName() != null) { macs.add(d.getAddress()); names.add(d.getName() + " (등록된 기기)"); } } catch (RuntimeException ignored) { }
+        final android.bluetooth.le.BluetoothLeScanner sc = a.getBluetoothLeScanner(); final boolean[] done = {false};
+        final android.bluetooth.le.ScanCallback cb = new android.bluetooth.le.ScanCallback() { @Override public void onScanResult(int t, android.bluetooth.le.ScanResult r) {
+            android.bluetooth.le.ScanRecord q = r.getScanRecord(); String n = q == null ? null : q.getDeviceName(); try { if (n == null) n = r.getDevice().getName(); } catch (RuntimeException ignored) { } String m = r.getDevice().getAddress();
+            boolean yes = q != null && q.getServiceUuids() != null && q.getServiceUuids().contains(android.os.ParcelUuid.fromString(kr.eye4u.source.Cyan.SERVICE)); if (yes && !sure.contains(m)) sure.add(m);
+            if (done[0] || macs.contains(m) || n == null && !yes) return; macs.add(m); names.add((n == null ? "이름 없는 안경" : n) + (yes ? " (안경)" : ""));
+        } };
+        final android.app.AlertDialog[] box = {null};
+        final Runnable close = new Runnable() { public void run() { if (done[0]) return; done[0] = true; try { if (sc != null) sc.stopScan(cb); } catch (RuntimeException ignored) { } if (box[0] != null) box[0].dismiss(); } };
+        final Runnable[] take = {null}; final String[] pickMac = {null};
+        take[0] = new Runnable() { public void run() {
+            if (done[0]) return; close.run(); int i = macs.indexOf(pickMac[0]); String n = i < 0 ? "안경" : names.getItem(i).replaceAll(" \\(.*\\)$", ""); sp.edit().putString("glasses", pickMac[0]).putString("glassesName", n).apply(); records.used("안경", "선택: " + n);
+            if (next != null) next.run(); else reply("", n + "을 골랐습니다. 시작이나 물어보기를 누르면 안경 카메라를 씁니다"); } };
+        box[0] = new android.app.AlertDialog.Builder(this).setTitle("내 안경을 고르세요").setAdapter(names, new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { pickMac[0] = macs.get(w); take[0].run(); } })
+            .setNegativeButton("닫기", null).setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { public void onDismiss(android.content.DialogInterface d) { close.run(); } }).show();
+        reply("", "안경을 찾는 중입니다. 안경을 켜고, HeyCyan 앱은 완전히 닫아 주세요. 목록에서 안경 이름을 누르세요");
+        try { if (sc != null) sc.startScan(null, new android.bluetooth.le.ScanSettings.Builder().setScanMode(android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb); } catch (RuntimeException ignored) { }
+        // 안경이라고 스스로 알리는 기기가 하나뿐이면 목록을 읽지 않아도 되게 고른다
+        main.postDelayed(new Runnable() { public void run() { if (!done[0] && sure.size() == 1) { pickMac[0] = sure.get(0); take[0].run(); } } }, 9000); main.postDelayed(new Runnable() { public void run() { try { if (!done[0] && sc != null) sc.stopScan(cb); } catch (RuntimeException ignored) { } } }, 30000);
     }
 
     /** 물어보기 버튼 또는 음량 버튼 길게 누르기 */
@@ -303,12 +349,12 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
 
     // ---------- 인터넷 AI 사용 동의: 처음 한 번만 묻는다 ----------
     private static final int CONSENT = 100; private Runnable then, otherwise;
-    private static final String AGREE = "인터넷 AI는 사진 한 장과 질문을, 통역은 말한 내용을 글로 eye4u 서버를 거쳐 미국 OpenAI에 보냅니다. eye4u 서버는 사진과 질문을 저장하지 않습니다. OpenAI는 오용 확인을 위해 한동안 보관할 수 있습니다. 얼굴, 신분증, 통장, 처방전은 찍지 말아 주세요. 미성년자는 보호자의 동의가 필요합니다.";
+    private static final String AGREE = "인터넷 AI는 사진 한 장과 질문을, 통역은 말한 내용을 글로 eye4u 서버의 Cloudflare AI로 보냅니다. 사진과 질문은 저장하지 않고, AI 학습에도 쓰지 않습니다. 얼굴, 신분증, 통장, 처방전은 찍지 말아 주세요. 미성년자는 보호자의 동의가 필요합니다.";
     /** 동의했으면 바로 go, 아니면 묻고 나서 go 또는 no */
     private void withAi(Runnable go, Runnable no) {
         wake();
         if (ai()) { go.run(); return; }
-        if (server().isEmpty()) { back(); reply("", "인터넷 AI는 아직 준비 중입니다. 앞에 뭐 있어, 글자 읽어줘는 지금 쓸 수 있습니다"); return; }
+        if (server().isEmpty()) { back(); reply("", "이 기능은 AI 서버를 연결해야 합니다. 앞에 뭐 있어, 글자 읽기, 그림 설명은 지금 휴대폰 안에서 됩니다"); return; }
         if (asking != 0) return; then = go; otherwise = no; asking = CONSENT; back();
         if (visible) {
             if (alert != null) alert.dismiss();
@@ -329,11 +375,13 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private void look(int kind, String question) {
         if (looking) return;
         if (!voice.ok()) { onSaid("음성이 준비되지 않았습니다"); voice.alarm(); return; }
+        if (kind == Command.DESCRIBE && server().isEmpty() && !question.contains("번역")) { asked = null; backup = true; look(Command.SEE, "앞에 뭐 있어"); return; }      // 서버가 없으면 폰 안에서 본 것을 말한다
         if ((kind == Command.DESCRIBE || kind == Command.FREE) && !ai()) {
             final int k = kind; final String q = question;
             withAi(new Runnable() { public void run() { look(k, q); } }, new Runnable() { public void run() {
                 if (k == Command.FREE && Answer.eyes(q)) { asked = null; backup = true; look(Command.SEE, q); } else { back(); reply("", "인터넷 AI 없이는 답할 수 없습니다. 앞에 뭐 있어, 글자 읽어줘는 쓸 수 있습니다. AI는 설정에서 켤 수 있습니다"); } } }); return; }
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { pendKind = kind; pendAsk = question; requestPermissions(new String[]{Manifest.permission.CAMERA}, 3); return; }
+        final int again = kind; final String same = question; if (!cameraReady(new Runnable() { public void run() { look(again, same); } })) return;
+        if (!glasses() && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { pendKind = kind; pendAsk = question; requestPermissions(new String[]{Manifest.permission.CAMERA}, 3); return; }
         if (profiles.isEmpty()) return;
         main.removeCallbacks(readGuard); voice.hush(); reading = false; looking = true;
         String what = kind == Command.READ ? "글자를 읽겠습니다. " : "살펴보겠습니다. ";
@@ -502,7 +550,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private void askServer() {
         final EditText e = new EditText(this); e.setHint("https://이름.workers.dev"); e.setSingleLine(true); e.setText(server()); e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         FrameLayout f = new FrameLayout(this); f.setPadding(dp(20), 0, dp(20), 0); f.addView(e);
-        new android.app.AlertDialog.Builder(this).setTitle("AI 서버 주소 (제작자용)").setMessage("Cloudflare에 올린 eye4u 서버의 주소를 넣습니다. AI 키는 여기에 넣지 마세요.").setView(f)
+        new android.app.AlertDialog.Builder(this).setTitle("AI 서버 주소 (제작자용)").setMessage("Cloudflare에 올린 eye4u 서버의 주소를 넣습니다. AI 키는 필요 없습니다.").setView(f)
             .setPositiveButton("확인하고 저장", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) {
                 final String u = e.getText().toString().trim().replaceAll("/+$", "");
                 if (u.isEmpty()) { sp.edit().remove("server").apply(); reply("", "서버 주소를 지웠습니다"); return; }
@@ -510,7 +558,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
                 new Thread(new Runnable() { public void run() {
                     final int r = PictureAi.check(u); main.post(new Runnable() { public void run() {
                         if (r == 0) { reply("", "그 주소에 연결할 수 없습니다. 주소와 인터넷을 확인해 주세요"); return; }
-                        if (r == 1) { reply("", "서버는 있지만 준비가 끝나지 않았습니다. Cloudflare에서 AI 키와 데이터베이스 연결을 확인해 주세요"); return; }
+                        if (r == 1) { reply("", "서버는 있지만 준비가 끝나지 않았습니다. Cloudflare에서 AI와 데이터베이스 연결을 확인해 주세요"); return; }
                         sp.edit().putString("server", u).apply(); reply("", "AI 서버를 연결했습니다"); } }); } }).start();
             } }).setNegativeButton("취소", null).show();
     }
@@ -543,7 +591,8 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         if (records.mode() == Records.UNSET && visible) { chooseLog(true); return; }
         if (profiles.isEmpty()) return;
         if (looking || reading) stopReading(null);
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.CAMERA}, 1); return; }
+        if (!cameraReady(new Runnable() { public void run() { begin(); } })) return; GuideService.glasses = glasses();
+        if (!glasses() && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.CAMERA}, 1); return; }
         if (!voice.ok()) { onSaid("음성이 준비되지 않아 시작할 수 없습니다. 휴대폰 설정에서 '글자 읽어주기'의 한국어 음성을 확인해 주세요"); voice.alarm(); return; }
         pipe = new Pipeline(this, profiles.get(chosen), voice, this); pipe.preview = screen; pipe.tickOn = tickOn; seeing(); pipe.records = records; records.gps(true); records.used("안내", "시작: " + profiles.get(chosen).name); pipe.dirMode(dirMode); pipe.task(seek, only);
         onSaid("준비 중입니다"); voice.say("준비 중입니다"); pipe.start(); if (keep != KEEP_NONE) GuideService.start(this); refresh(); wake();
@@ -556,6 +605,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     }
 
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
+        if (c == 8) { Runnable n = afterNear; afterNear = null; if (near().isEmpty()) { if (n != null) n.run(); } else if (r.length > 0) reply("", "근처 기기 권한이 있어야 안경에 연결할 수 있습니다. 설정의 권한 확인에서 켤 수 있습니다"); return; }
         if (c == 7) { if (r.length > 0) askedAll(); return; }      // 도중에 끊겼으면 다음에 켤 때 다시 묻는다
         if (c == 6) { boolean y = Records.allowed(this); if (!y) { records.mode(Records.ON); reply("", "위치 권한이 없어 GPS 위치는 빼고 저장합니다"); } if (afterLog) { afterLog = false; begin(); } else if (y && pipe != null) records.gps(true); return; }
         if (c == 5) return;      // 알림 권한은 없어도 동작한다

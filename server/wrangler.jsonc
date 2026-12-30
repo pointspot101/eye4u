@@ -1,0 +1,9 @@
+{
+  // Cloudflare 설치 버튼이 읽는 설정. AI와 데이터베이스를 자동으로 만든다
+  "name": "eye4u",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-01",
+  "ai": { "binding": "AI" },
+  "d1_databases": [{ "binding": "DB", "database_name": "eye4u", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "vars": { "DAILY_AI": "30", "DAILY_TALK": "200", "MONTHLY_USD": "5" }
+}

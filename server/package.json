@@ -1,0 +1,11 @@
+{
+  "name": "eye4u-server",
+  "private": true,
+  "description": "eye4u AI 서버",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

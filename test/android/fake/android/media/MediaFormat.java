@@ -1,0 +1,1 @@
+package android.media; public class MediaFormat { public static final String KEY_COLOR_FORMAT="c",KEY_MAX_INPUT_SIZE="m"; public static MediaFormat createVideoFormat(String m,int w,int h){return new MediaFormat();} public void setInteger(String k,int v){} public void setByteBuffer(String k,java.nio.ByteBuffer b){} }

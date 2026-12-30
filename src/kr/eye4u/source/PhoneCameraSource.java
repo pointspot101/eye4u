@@ -106,6 +106,7 @@ public final class PhoneCameraSource implements VideoSource {
         for (android.util.Range<Integer> r : all) if (r.getUpper() >= 12 && r.getUpper() <= 20 && (best == null || r.getUpper() < best.getUpper() || r.getUpper().equals(best.getUpper()) && r.getLower() > best.getLower())) best = r;
         return best;
     }
+    public int patience() { return 0; }
     public void calm(boolean on) {
         final Handler q = h; if (q == null || calm == on) return; calm = on; if (few == null) return;
         q.post(new Runnable() { public void run() { if (running && session != null) try { repeat(); } catch (Exception ignored) {} } });

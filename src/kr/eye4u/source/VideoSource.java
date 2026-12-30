@@ -12,6 +12,10 @@ public interface VideoSource {
         boolean want();
         void onFrame(Frame f);
         void onError(String message);
+        /** 연결 과정처럼 말로 알릴 것 */
+        void onStatus(String message);
+        /** 실시간 영상이 안 되어 사진만 찍을 수 있다. 이후 영상은 오지 않고 capture()만 된다 */
+        void onSlow(String why);
         /** capture()의 결과. 실패하면 null */
         void onStill(Frame f);
     }
@@ -23,4 +27,6 @@ public interface VideoSource {
     boolean light(boolean torch, boolean night);
     /** 밝은 곳에서 초당 장수를 낮춰 배터리를 아낀다. 조절할 수 없으면 아무것도 하지 않는다 */
     void calm(boolean on);
+    /** 연결에 더 걸릴 수 있는 시간(ms). 폰 카메라는 0 */
+    int patience();
 }

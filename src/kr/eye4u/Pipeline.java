@@ -155,19 +155,20 @@ final class Pipeline implements VideoSource.Listener {
             catch (Throwable t) { fatal("인식 엔진을 시작하지 못했습니다"); return; }
             main.post(new Runnable() { public void run() {
                 if (!running) return;
-                source = SourceFactory.create(ctx, profile); source.start(Pipeline.this); watchLight(); look(kind, question);
+                source = SourceFactory.create(ctx, profile, false); source.start(Pipeline.this); watchLight(); look(kind, question);
             } });
         } });
     }
     void look(int kind, String question) {
-        paused = true; lookKind = kind; lookWas = kind; lookAsk = question; final int my = ++lookNo;
+        final int more = source.patience(); paused = true; auto = false; lookKind = kind; lookWas = kind; lookAsk = question; final int my = ++lookNo;
         main.postDelayed(new Runnable() { public void run() { if (running && my == lookNo && (torch.mode == Vision.Torch.ON || torch.mode == Vision.Torch.AUTO && !torch.lit && lux >= 0 && lux < 15)) source.light(true, false); } }, 500);
-        main.postDelayed(new Runnable() { public void run() { if (running && my == lookNo) source.capture(); } }, kind == Command.SEE && guiding ? 60 : 1300);
-        main.postDelayed(new Runnable() { public void run() { if (running && my == lookNo && lookKind != 0) { looked(my, null, "사진을 찍지 못했습니다. 다시 해 보세요"); } } }, kind == Command.SEE ? 16000 : 9000);
+        main.postDelayed(new Runnable() { public void run() { if (running && my == lookNo) source.capture(); } }, kind == Command.SEE && guiding || more > 0 ? 60 : 1300);
+        main.postDelayed(new Runnable() { public void run() { if (running && my == lookNo && lookKind != 0) { looked(my, null, "사진을 찍지 못했습니다. 다시 해 보세요"); } } }, (kind == Command.SEE ? 16000 : 9000) + more);
     }
     @Override public void onStill(final Frame f) {
+        if (running && auto && lookKind == 0) { auto = false; glance(f); return; }
         final int kind = lookKind, my = lookNo; if (!running || kind == 0) return;
-        lookKind = 0;
+        lookKind = 0; if (f == null) { looked(my, null, "안경이 사진을 보내지 못했습니다. 안경 전원과 배터리를 확인하고 다시 해 보세요"); return; }
         worker.post(new Runnable() { public void run() {
             Mat m = null; List<String> r = null; String fail = null;
             try {
@@ -244,8 +245,8 @@ final class Pipeline implements VideoSource.Listener {
             ready = true;
             main.post(new Runnable() { public void run() {
                 if (!running) return;
-                if (!ui.talking()) say("안내를 시작합니다");
-                source = SourceFactory.create(ctx, profile);
+                source = SourceFactory.create(ctx, profile, true); far = source.patience() > 0; begun = !far;
+                if (begun && !ui.talking()) say("안내를 시작합니다");
                 source.start(Pipeline.this); watchLight();
                 main.postDelayed(watch, 300); main.postDelayed(battery, 6000);
             } });
@@ -254,7 +255,7 @@ final class Pipeline implements VideoSource.Listener {
     private void useFast() throws Exception { detector = new Detector(Profile.asset(ctx, "models/yolox_nano.onnx")); model = "빠름"; }
 
     void stop() {
-        running = false; if (sensors != null) { sensors.unregisterListener(eye); sensors.unregisterListener(move); sensors = null; } ready = false; main.removeCallbacks(watch); main.removeCallbacks(battery);
+        running = false; if (sensors != null) { sensors.unregisterListener(eye); sensors.unregisterListener(move); sensors = null; } ready = false; main.removeCallbacks(watch); main.removeCallbacks(battery); main.removeCallbacks(shots);
         if (lastPct >= 0) { power.finish(lastPct, SystemClock.elapsedRealtime()); usage(); lastPct = -1; }
         if (source != null) source.stop();
         if (thread != null) thread.quitSafely(); if (drawThread != null) drawThread.quitSafely();
@@ -270,14 +271,36 @@ final class Pipeline implements VideoSource.Listener {
     }
     /** 안내 중에 다른 앱이 카메라를 가져가면 끝내지 않고 3초마다 다시 연결한다. 그동안 '안내 중단'은 watch가 알린다 */
     @Override public void onError(final String m) {
-        if (!seenFrame || !guiding) { fatal(m); return; }
+        if (!seenFrame || !guiding || stops++ > 5 && far) { fatal(m); return; }
         main.post(new Runnable() { public void run() {
             if (!running || retrying) return;
             retrying = true; source.stop();
-            main.postDelayed(new Runnable() { public void run() { retrying = false; if (!running) return; source = SourceFactory.create(ctx, profile); source.start(Pipeline.this); source.light(torch.lit, night); calmed = false; } }, 3000);
+            main.postDelayed(new Runnable() { public void run() { retrying = false; if (!running) return; slow = auto = false; source = SourceFactory.create(ctx, profile, true); source.start(Pipeline.this); source.light(torch.lit, night); calmed = false; } }, 3000);
         } });
     }
-    private boolean retrying;
+    private boolean retrying; private int stops;
+
+    // ---------- 안경: 연결 안내와, 실시간 영상이 안 될 때의 사진 안내 ----------
+    private volatile boolean far, begun = true, slow, auto; private volatile long shotAt; private String lastGlance = ""; private long glanceSaid;
+    @Override public void onStatus(final String s) { main.post(new Runnable() { public void run() { if (running && !ui.talking()) say(s); else if (running) ui.onSaid(s); } }); }
+    @Override public void onSlow(final String why) { main.post(new Runnable() { public void run() {
+        if (!running || slow) return; slow = seenFrame = begun = true; shotAt = SystemClock.elapsedRealtime();
+        say((why.isEmpty() ? "" : why + ". ") + "대신 몇 초마다 사진을 찍어 알려 드립니다. 다가오는 것은 알려 드리지 못하니 멈춰 서서 쓰세요"); main.removeCallbacks(shots); main.postDelayed(shots, 6000);
+    } }); }
+    private final Runnable shots = new Runnable() { public void run() {
+        if (!running || !slow) return; long now = SystemClock.elapsedRealtime();
+        if (paused || retrying) shotAt = now; else if (!auto && !ui.talking() && !voice.busy() && now - shotAt > 2500) { auto = true; shotAt = now; source.capture(); }
+        main.postDelayed(this, 500);
+    } };
+    private void glance(final Frame f) {
+        if (f == null) { sayLater("안경에서 사진이 오지 않습니다"); return; }
+        worker.post(new Runnable() { public void run() {
+            if (!running || paused) return; Mat m = null; String a;
+            try { m = Detector.upright(f); preview(m); a = see(m, f, "앞에 뭐 있어").get(0); } catch (Throwable t) { a = "사진을 살펴보지 못했습니다"; } finally { if (m != null) m.release(); }
+            shotAt = lastDone = SystemClock.elapsedRealtime(); if (a.isEmpty()) a = "이름을 아는 것이 없습니다";
+            if (!a.equals(lastGlance) || shotAt - glanceSaid > 20000) { lastGlance = a; glanceSaid = shotAt; sayLater(a); } else main.post(new Runnable() { public void run() { if (running && tickOn) voice.tick(); } });
+        } });
+    }
 
     private final Runnable work = new Runnable() { public void run() {
         Frame f; synchronized (lock) { f = pending; pending = null; if (f == null || !running || paused) { busy = false; return; } }
@@ -316,7 +339,7 @@ final class Pipeline implements VideoSource.Listener {
             } else bmp = null;
         } finally { bgr.release(); }
         final long done = SystemClock.elapsedRealtime(); final long lag = done - f.timeMs;
-        lastDone = done;
+        lastDone = done; if (!begun) { begun = true; stops = 0; sayLater("안경 카메라로 안내를 시작합니다"); }
         Scene sc = Scene.of(r.tracks, done, blindSince != 0 && done - blindSince > 600, width, f.focalPx); sc.add(r.found); scene = memory.add(sc);
         if (records != null) { List<Guide.Track> every = new ArrayList<Guide.Track>(r.tracks); every.addAll(r.found); records.seen(every, width, height); }
         times.add(lag); if (times.size() > 15) times.remove(0);
@@ -343,9 +366,9 @@ final class Pipeline implements VideoSource.Listener {
     private final Runnable watch = new Runnable() { public void run() {
         if (!running) return;
         long now = SystemClock.elapsedRealtime();
-        if (paused) { lastDone = now; stalled = false; }
+        if (paused || slow || far && !seenFrame && !retrying) { lastDone = now; stalled = false; }
         else if (now - lastDone > STALL_MS) {
-            if (!stalled || now - lastStallSay > 5000) { stalled = true; lastStallSay = now; voice.alarm(); say(retrying || away ? "안내 중단. 다른 앱이 카메라를 쓰고 있을 수 있습니다" : "안내 중단. 영상이 끊겼습니다"); }
+            if (!stalled || now - lastStallSay > 5000) { stalled = true; lastStallSay = now; voice.alarm(); say(far ? "안내 중단. 안경 영상이 끊겨 다시 연결합니다" : retrying || away ? "안내 중단. 다른 앱이 카메라를 쓰고 있을 수 있습니다" : "안내 중단. 영상이 끊겼습니다"); }
         } else if (stalled) { stalled = false; say("안내를 다시 시작합니다"); }
         main.postDelayed(this, 150);
     } };

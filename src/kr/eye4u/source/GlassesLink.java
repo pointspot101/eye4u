@@ -1,0 +1,100 @@
+package kr.eye4u.source;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.*;
+import android.content.Context;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import java.util.ArrayDeque;
+import java.util.UUID;
+
+/**
+ * HeyCyan 계열 안경과의 블루투스(BLE) 연결. 질문할 때마다 다시 붙지 않도록 쓰고 난 뒤 2분 동안 유지한다.
+ * 모든 상태는 한 스레드에서만 바꾼다.
+ */
+@SuppressLint("MissingPermission")
+final class GlassesLink {
+    interface Owner { void up(); void down(String why); void packet(Cyan.Packet p); void status(String s); }
+    private static GlassesLink one;
+    static synchronized GlassesLink get(Context c) { if (one == null) one = new GlassesLink(c.getApplicationContext()); return one; }
+
+    private static final UUID SVC = UUID.fromString(Cyan.SERVICE), IN = UUID.fromString(Cyan.NOTIFY), OUT = UUID.fromString(Cyan.WRITE), CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    private static final int TRIES = 4;
+    final Handler h; private final Context ctx; private Owner owner; private String mac; private BluetoothGatt gatt; private BluetoothGattCharacteristic out; private boolean ready, mtuDone; private int gen, tries; private boolean bonded;
+    private final Cyan.Joiner joiner = new Cyan.Joiner(); private final ArrayDeque<byte[]> line = new ArrayDeque<byte[]>(); private boolean sending;
+    private GlassesLink(Context c) { ctx = c; HandlerThread t = new HandlerThread("glasses"); t.start(); h = new Handler(t.getLooper()); }
+
+    void attach(final Owner o, final String to) { h.post(new Runnable() { public void run() {
+        h.removeCallbacks(rest); owner = o; if (ready && to.equals(mac)) { o.up(); return; }
+        if (gatt != null && to.equals(mac)) return;      // 연결하는 중
+        shut(); mac = to; tries = 0; open();
+    } }); }
+    void detach(final Owner o) { h.post(new Runnable() { public void run() { if (owner != o) return; owner = null; h.removeCallbacks(rest); h.postDelayed(rest, 120000); } }); }
+    private final Runnable rest = new Runnable() { public void run() { if (owner == null) shut(); } };
+    boolean ready() { return ready; }
+    String mac() { return mac; }
+    String name() { try { return gatt == null ? "" : String.valueOf(gatt.getDevice().getName()); } catch (RuntimeException e) { return ""; } }
+
+    /** 안경 스레드에서만 부른다 */
+    void send(int cmd, byte... p) { if (!ready) return; line.add(Cyan.pack(cmd, p)); pump(); }
+    private void pump() {
+        if (sending || line.isEmpty() || !ready) return; byte[] b = line.poll(); sending = true; boolean ok;
+        if (Build.VERSION.SDK_INT >= 33) ok = gatt.writeCharacteristic(out, b, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS;
+        else { out.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE); out.setValue(b); ok = gatt.writeCharacteristic(out); }
+        if (!ok) line.addFirst(b); h.removeCallbacks(sent); h.postDelayed(sent, ok ? 1500 : 60);
+    }
+    private final Runnable sent = new Runnable() { public void run() { sending = false; pump(); } };
+
+    private void open() {
+        BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE); BluetoothAdapter a = bm == null ? null : bm.getAdapter();
+        if (a == null || !a.isEnabled()) { lost("블루투스가 꺼져 있습니다. 블루투스를 켜고 다시 시작해 주세요"); return; }
+        final int my = ++gen; tries++; ready = mtuDone = false; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다");
+        try { gatt = a.getRemoteDevice(mac).connectGatt(ctx, false, new Back(my), BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, h); } catch (RuntimeException e) { gatt = null; }
+        if (gatt == null) { again(my); return; }
+        h.postDelayed(new Runnable() { public void run() { if (my == gen && !ready) again(my); } }, 12000);
+    }
+    private void again(int my) {
+        if (my != gen) return; close(); gen++; if (tries >= TRIES || owner == null) { lost("안경에 연결하지 못했습니다. 안경 전원을 켜고, HeyCyan 앱을 완전히 닫은 뒤 다시 시작해 주세요"); return; }
+        final int g = gen; h.postDelayed(new Runnable() { public void run() { if (g == gen) open(); } }, 800L * tries);
+    }
+    private void lost(String why) { Owner o = owner; shut(); if (o != null) o.down(why); }
+    private void close() { ready = false; out = null; BluetoothGatt g = gatt; gatt = null; if (g != null) try { g.disconnect(); g.close(); } catch (RuntimeException ignored) { } }
+    private void shut() { gen++; close(); line.clear(); }
+
+    /** 암호화된 연결을 요구하는 안경이면 휴대폰에 등록(페어링)을 청한다. 한 번만 한다 */
+    boolean bond() {
+        if (bonded || gatt == null) return false; bonded = true; BluetoothDevice d = gatt.getDevice();
+        try { return Boolean.TRUE.equals(BluetoothDevice.class.getMethod("createBond", int.class).invoke(d, BluetoothDevice.TRANSPORT_LE)); } catch (Exception e) { try { return d.createBond(); } catch (RuntimeException x) { return false; } }
+    }
+
+    private final class Back extends BluetoothGattCallback {
+        private final int my; Back(int m) { my = m; }
+        @Override public void onConnectionStateChange(final BluetoothGatt g, int status, int state) {
+            if (my != gen) { if (state == BluetoothProfile.STATE_DISCONNECTED) g.close(); return; }
+            if (state == BluetoothProfile.STATE_CONNECTED) h.postDelayed(new Runnable() { public void run() { if (my == gen && !g.discoverServices()) again(my); } }, 300);
+            else if (state == BluetoothProfile.STATE_DISCONNECTED) { if (ready) lost("안경과의 블루투스 연결이 끊겼습니다"); else again(my); }
+        }
+        @Override public void onServicesDiscovered(final BluetoothGatt g, int status) {
+            if (my != gen) return; BluetoothGattService s = status == 0 ? g.getService(SVC) : null; final BluetoothGattCharacteristic in = s == null ? null : s.getCharacteristic(IN); BluetoothGattCharacteristic w = s == null ? null : s.getCharacteristic(OUT);
+            if (in == null || w == null) {
+                if (status == 0 && tries >= 2) { lost("이 기기는 HeyCyan 계열 안경이 아니거나 지원하지 않는 기종입니다. 사용 기기에서 다시 골라 주세요"); return; }
+                try { BluetoothGatt.class.getMethod("refresh").invoke(g); } catch (Exception ignored) { } again(my); return;       // 오래된 목록이 남아 있을 수 있다
+            }
+            out = w; g.setCharacteristicNotification(in, true); if (!g.requestMtu(517)) { listen(g); return; }
+            h.postDelayed(new Runnable() { public void run() { if (my == gen) listen(g); } }, 1500);      // 답이 안 오는 폰이 있다
+        }
+        @Override public void onMtuChanged(BluetoothGatt g, int mtu, int status) { if (my == gen) listen(g); }
+        private void listen(BluetoothGatt g) {
+            if (mtuDone || out == null) return; mtuDone = true; BluetoothGattDescriptor d = out.getService().getCharacteristic(IN).getDescriptor(CCCD); if (d == null) { up(); return; }
+            if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE); else { d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE); g.writeDescriptor(d); }
+        }
+        @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) { if (my != gen) return; if (status == 0) up(); else again(my); }
+        private void up() { if (ready) return; ready = true; tries = 0; if (owner != null) owner.up(); }
+        @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) { if (my == gen) { h.removeCallbacks(sent); sent.run(); } }
+        @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v) { got(v); }
+        @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) { if (Build.VERSION.SDK_INT < 33) got(c.getValue()); }
+        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) if (owner != null) owner.packet(p); }
+    }
+}

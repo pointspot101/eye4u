@@ -1,0 +1,4 @@
+package android.os; import java.util.*; import java.util.concurrent.*;
+public class Handler { final ScheduledExecutorService x=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r);t.setDaemon(true);return t;}); final List<Object[]> l=new ArrayList<>(); public Handler(){} public Handler(Looper p){}
+ public boolean post(Runnable r){return postDelayed(r,0);} public boolean postDelayed(Runnable r,long ms){Object[] e={r,null};synchronized(l){e[1]=x.schedule(()->{synchronized(l){l.remove(e);}try{r.run();}catch(Throwable t){t.printStackTrace();System.exit(9);}},ms,TimeUnit.MILLISECONDS);l.add(e);}return true;}
+ public void removeCallbacks(Runnable r){synchronized(l){for(Iterator<Object[]> i=l.iterator();i.hasNext();){Object[] e=i.next();if(e[0]==r){((Future<?>)e[1]).cancel(false);i.remove();}}}} }
