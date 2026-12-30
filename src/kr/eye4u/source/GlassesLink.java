@@ -21,7 +21,7 @@ final class GlassesLink {
     static synchronized GlassesLink get(Context c) { if (one == null) one = new GlassesLink(c.getApplicationContext()); return one; }
 
     private static final UUID SVC = UUID.fromString(Cyan.SERVICE), IN = UUID.fromString(Cyan.NOTIFY), OUT = UUID.fromString(Cyan.WRITE), CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
-    private static final int TRIES = 4;
+    private static final int TRIES = 6;
     final Handler h; private final Context ctx; private Owner owner; private String mac; private BluetoothGatt gatt; private BluetoothGattCharacteristic out; private boolean ready, mtuDone; private int gen, tries; private boolean bonded;
     /** 암호화된 연결인가. 안경이 알려 준다. -1 모름, 0 아님, 1 맞음 */
     int crypt = -1;
@@ -55,14 +55,22 @@ final class GlassesLink {
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE); BluetoothAdapter a = bm == null ? null : bm.getAdapter();
         if (a == null || !a.isEnabled()) { lost("블루투스가 꺼져 있습니다. 블루투스를 켜고 다시 시작해 주세요"); return; }
         final int my = ++gen; tries++; ready = mtuDone = false; crypt = -1; joiner.reset(); line.clear(); sending = false; if (tries == 1 && owner != null) owner.status("안경에 연결하는 중입니다");
-        try { gatt = a.getRemoteDevice(mac).connectGatt(ctx, false, new Back(my), BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, h); } catch (RuntimeException e) { gatt = null; }
+        final boolean auto = tries >= 4;      // 몇 번 실패하면 느긋하게(autoConnect) 기다리는 방식으로 바꾼다
+        try { BluetoothDevice d = a.getRemoteDevice(mac); gatt = d.connectGatt(ctx, auto, new Back(my), BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, h); } catch (RuntimeException e) { gatt = null; }
         if (gatt == null) { again(my); return; }
-        h.postDelayed(new Runnable() { public void run() { if (my == gen && !ready) again(my); } }, 12000);
+        h.postDelayed(new Runnable() { public void run() { if (my == gen && !ready) again(my); } }, auto ? 25000 : 12000);
     }
     private void again(int my) {
-        if (my != gen) return; close(); gen++; if (tries >= TRIES || owner == null) { lost("안경에 연결하지 못했습니다. 안경 전원을 켜고, HeyCyan 앱을 완전히 닫은 뒤 다시 시작해 주세요"); return; }
-        final int g = gen; h.postDelayed(new Runnable() { public void run() { if (g == gen) open(); } }, 800L * tries);
+        if (my != gen) return; boolean wasBonded = registered(); close(); gen++;
+        if (tries >= TRIES || owner == null) { lost("안경에 연결하지 못했습니다. 안경을 충전해 전원을 켜고, 폰 설정 → 블루투스에서 안경을 삭제한 뒤, HeyCyan 앱을 완전히 닫고 다시 시작해 주세요"); return; }
+        if (tries == 3 && wasBonded) { unpair(); if (owner != null) owner.status("묵은 블루투스 등록을 지우고 다시 연결합니다"); }      // 시스템에 남은 등록이 BLE 연결을 막을 수 있다
+        final int g = gen; h.postDelayed(new Runnable() { public void run() { if (g == gen) open(); } }, (tries == 3 && wasBonded ? 2500L : 700L * tries));
     }
+    /** gatt 없이 MAC으로 등록을 지운다(연결 실패 복구용) */
+    private void unpair() {
+        try { BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE); BluetoothDevice.class.getMethod("removeBond").invoke(bm.getAdapter().getRemoteDevice(mac)); } catch (Exception ignored) { }
+    }
+    private void refresh(BluetoothGatt g) { try { BluetoothGatt.class.getMethod("refresh").invoke(g); } catch (Exception ignored) { } }
     private void lost(String why) { Owner o = owner; shut(); if (o != null) o.down(why); }
     private void close() { ready = false; out = null; BluetoothGatt g = gatt; gatt = null; if (g != null) try { g.disconnect(); g.close(); } catch (RuntimeException ignored) { } }
     /** 다른 앱이 안경에 붙을 수 있게 바로 놓아준다 */
@@ -107,8 +115,11 @@ final class GlassesLink {
         private final int my; Back(int m) { my = m; }
         @Override public void onConnectionStateChange(final BluetoothGatt g, int status, int state) {
             if (my != gen) { if (state == BluetoothProfile.STATE_DISCONNECTED) g.close(); return; }
-            if (state == BluetoothProfile.STATE_CONNECTED) h.postDelayed(new Runnable() { public void run() { if (my == gen && !g.discoverServices()) again(my); } }, 300);
-            else if (state == BluetoothProfile.STATE_DISCONNECTED) { if (ready) lost("안경과의 블루투스 연결이 끊겼습니다"); else again(my); }
+            if (state == BluetoothProfile.STATE_CONNECTED && status == 0) {
+                try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (RuntimeException ignored) { }
+                h.postDelayed(new Runnable() { public void run() { if (my != gen || ready) return; if (tries > 1) refresh(g); if (!g.discoverServices()) again(my); } }, tries > 1 ? 700 : 300);      // 재시도 때는 묵은 서비스 목록을 지운다
+            } else if (ready) lost("안경과의 블루투스 연결이 끊겼습니다");      // status 133 등 연결 오류와 끊김을 모두 재시도로 돌린다
+            else again(my);
         }
         @Override public void onServicesDiscovered(final BluetoothGatt g, int status) {
             if (my != gen) return; BluetoothGattService s = status == 0 ? g.getService(SVC) : null; final BluetoothGattCharacteristic in = s == null ? null : s.getCharacteristic(IN); BluetoothGattCharacteristic w = s == null ? null : s.getCharacteristic(OUT);
