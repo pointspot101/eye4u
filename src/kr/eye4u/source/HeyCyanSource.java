@@ -43,11 +43,15 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     // ---------- 블루투스 ----------
     public void status(String s) { if (running) l.onStatus(s); }
     public void up() {
+        if (!running) return; l.onStatus("안경과 보안 연결을 맞추는 중입니다"); link.secure(new Runnable() { public void run() { proceed(); } });
+    }
+    /** 암호화가 맞춰진(또는 포기된) 뒤 실제 일을 시작한다 */
+    private void proceed() {
         if (!running) return; linked = true; link.send(Cyan.BATTERY, Cyan.ASK_BATTERY);
         if (live) { if (SystemClock.elapsedRealtime() - noLive < 600000) goSlow(null, "이전 실패"); else goLive(); } if (asked) shoot();
     }
     public void down(String why) { linked = false; if (!running) return; end(); if (shooting) still(null); running = false; link.detach(this); l.onError(why); }
-    private int last; private boolean gate;
+    private int last;
     public void packet(Cyan.Packet p) {
         if (!running) return;
         if (p.cmd == Cyan.CONTROL) {
@@ -60,8 +64,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
             }
             if (p.at(2) == 6 && no && shooting) h.postDelayed(reshoot, 1200);
         } else if (p.cmd == Cyan.EVENT) {
-            if (p.at(0) == 0x26 && p.at(1) == 1 && gate) { h.removeCallbacks(again); h.postDelayed(again, 500); }
-            else if (p.at(0) == 8 && p.data.length >= 5) ip = p.at(1) + "." + p.at(2) + "." + p.at(3) + "." + p.at(4);
+            if (p.at(0) == 8 && p.data.length >= 5) ip = p.at(1) + "." + p.at(2) + "." + p.at(3) + "." + p.at(4);
             else if (p.at(0) == 9 && wifi != null) wifiError = p.at(1) + "." + p.at(2);
             else if (p.at(0) == 2 && shooting) {
                 int n = p.data.length >= 3 ? p.at(1) << 8 | p.at(2) : 1; if (n == 0) { h.removeCallbacks(reshoot); h.postDelayed(reshoot, 1200); return; }       // 셔터는 눌렸지만 사진이 없다
@@ -76,21 +79,14 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private boolean fast;      // 안경이 조각을 이어서 다 보내는 방식
     private void battery(int n) { if (n >= 0 && n <= 100 && n <= 20 && (last == 0 || n <= last - 10)) { last = n; l.onStatus("안경 배터리가 " + n + "퍼센트 남았습니다"); } }
     /**
-     * 안경이 카메라 명령을 받지 않는다(0x03). 이유는 둘이다.
-     * 1) 블루투스가 암호화되지 않음: 여기서 등록이나 암호화를 청하고 다시 해 본다.
-     * 2) 전원을 켠 뒤 제조사 앱이 아직 잠금을 풀지 않음: 사용자가 HeyCyan 앱을 한 번 열어야 한다. 인증을 흉내 내지 않는다.
+     * 안경이 카메라 명령을 받지 않는다(0x03). 이 시점엔 이미 보안 연결(암호화)을 맞추려 애쓴 뒤다.
+     * 암호화가 됐는데도 거절하면 제조사 인증이 필요한 것(번호 1), 암호화 자체가 안 됐으면 블루투스 문제(번호 2).
      */
     private void locked() {
-        if (gate) return; if (secured || link.crypt == 1) { refuse(); return; }
-        gate = secured = true; boolean asked = !link.registered() && link.bond();
-        if (asked) l.onStatus("휴대폰에 블루투스 등록 창이 나오면 허용을 눌러 주세요"); else link.send(Cyan.SECURE, Cyan.ENCRYPT);
-        h.postDelayed(again, asked ? 12000 : 5000);
-    }
-    private boolean secured;
-    private final Runnable again = new Runnable() { public void run() { h.removeCallbacks(this); if (!running || !gate) return; gate = false; if (live && !slow && !flowing) link.send(Cyan.CONTROL, on()); if (shooting) shoot(); } };
-    private void refuse() {
-        boolean plain = link.crypt == 0; end(); if (shooting) still(null); running = false; link.drop();      // HeyCyan 앱이 바로 붙을 수 있게 놓아준다
-        l.onError("안경이 잠겨 있습니다. HeyCyan 앱을 열어 안경이 연결되면, 그 앱을 완전히 닫고 여기서 다시 눌러 주세요. 안경을 껐다 켤 때마다 한 번 해야 합니다" + (plain ? ". 확인 번호 2" : ". 확인 번호 1"));
+        if (!running || link.securing()) return;      // 보안 연결을 맞추는 중이면 기다린다
+        end(); if (shooting) still(null); running = false; link.drop();      // HeyCyan 앱이 바로 붙을 수 있게 놓아준다
+        if (link.crypt == 1) l.onError("안경이 제조사 인증을 요구합니다. 제조사가 발급한 인증이 있어야 카메라를 열 수 있습니다. 확인 번호 1");
+        else l.onError("안경과 블루투스 보안 연결이 되지 않았습니다. 안경을 충전하고 폰 가까이 둔 뒤, 설정 → 블루투스에서 안경을 삭제하고 다시 시작해 주세요. 페어링 창이 뜨면 허용하세요. 확인 번호 2");
     }
 
     // ---------- 사진 (블루투스) ----------

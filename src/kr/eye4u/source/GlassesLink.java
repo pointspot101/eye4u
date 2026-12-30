@@ -71,10 +71,36 @@ final class GlassesLink {
     boolean registered() { try { return gatt != null && gatt.getDevice().getBondState() == BluetoothDevice.BOND_BONDED; } catch (RuntimeException e) { return false; } }
     private void shut() { bonded = false; gen++; close(); line.clear(); }
 
-    /** 암호화된 연결을 요구하는 안경이면 휴대폰에 등록(페어링)을 청한다. 한 번만 한다 */
-    boolean bond() {
-        if (bonded || gatt == null) return false; bonded = true; BluetoothDevice d = gatt.getDevice();
+    // ---------- 블루투스 보안 연결(암호화) 맞추기 ----------
+    // 안경은 링크가 암호화돼야 카메라를 연다. 암호화 상태를 먼저 확인하고, 안 돼 있으면 페어링·암호화를 청하고,
+    // 그래도 안 되면 묵은 등록을 지우고 다시 맺는다. 다 되거나 포기하면 then을 부른다. crypt==1이면 암호화된 것.
+    private boolean securing; private int secStep; private Runnable afterSec;
+    boolean securing() { return securing; }
+    /** 암호화를 맞춘 뒤 then을 부른다. 이미 돼 있으면 바로 */
+    void secure(Runnable then) {
+        afterSec = then; if (securing) return; securing = true; secStep = 0; bonded = false; h.removeCallbacks(secTick); h.postDelayed(secTick, 600);
+    }
+    private final Runnable secTick = new Runnable() { public void run() {
+        if (!ready) { securing = false; return; }
+        if (crypt == 1) { secDone(); return; }
+        secStep++;
+        if (secStep == 1) { send(Cyan.SECURE, Cyan.ASK_SEC); h.postDelayed(this, 3000); return; }       // 상태만 물어 crypt를 알아낸다
+        if (secStep == 2) { if (!registered()) bondLe(); else send(Cyan.SECURE, Cyan.ENCRYPT); h.postDelayed(this, 9000); return; }
+        if (secStep == 3) { send(Cyan.SECURE, Cyan.ENCRYPT); if (!registered()) bondLe(); h.postDelayed(this, 7000); return; }
+        if (secStep == 4) {      // 묵은 등록을 지우고 다시 맺는다
+            final boolean had = registered(); if (had) removeBond(); bonded = false;
+            h.postDelayed(new Runnable() { public void run() { if (ready) bondLe(); } }, had ? 2000 : 0); h.postDelayed(this, 9000); return;
+        }
+        secDone();      // 암호화를 못 맞췄다. 그래도 카메라를 해 본다(게이트가 없는 안경일 수 있다)
+    } };
+    private void secDone() { securing = false; h.removeCallbacks(secTick); Runnable r = afterSec; afterSec = null; if (r != null) r.run(); }
+
+    private boolean bondLe() {
+        if (gatt == null) return false; BluetoothDevice d = gatt.getDevice();
         try { return Boolean.TRUE.equals(BluetoothDevice.class.getMethod("createBond", int.class).invoke(d, BluetoothDevice.TRANSPORT_LE)); } catch (Exception e) { try { return d.createBond(); } catch (RuntimeException x) { return false; } }
+    }
+    private boolean removeBond() {
+        if (gatt == null) return false; try { return Boolean.TRUE.equals(BluetoothDevice.class.getMethod("removeBond").invoke(gatt.getDevice())); } catch (Exception e) { return false; }
     }
 
     private final class Back extends BluetoothGattCallback {
@@ -103,6 +129,6 @@ final class GlassesLink {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) { if (my == gen) { h.removeCallbacks(sent); sent.run(); } }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v) { got(v); }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) { if (Build.VERSION.SDK_INT < 33) got(c.getValue()); }
-        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) { if (p.cmd == Cyan.EVENT && p.at(0) == 0x26) crypt = p.at(1); if (!live && p.cmd == Cyan.CONTROL && p.at(0) == 2 && p.at(1) == 1 && p.at(2) == 0x14 && p.at(3) != 0) send(Cyan.CONTROL, Cyan.LIVE_OFF); if (owner != null) owner.packet(p); } }
+        private void got(byte[] v) { if (my != gen || v == null) return; for (Cyan.Packet p : joiner.feed(v.clone())) { if (p.cmd == Cyan.EVENT && p.at(0) == 0x26) { crypt = p.at(1); if (securing && crypt == 1) { h.removeCallbacks(secTick); h.post(secTick); } } if (!live && p.cmd == Cyan.CONTROL && p.at(0) == 2 && p.at(1) == 1 && p.at(2) == 0x14 && p.at(3) != 0) send(Cyan.CONTROL, Cyan.LIVE_OFF); if (owner != null) owner.packet(p); } }
     }
 }

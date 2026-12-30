@@ -17,7 +17,7 @@ public final class Cyan {
     private Cyan() {}
 
     public static byte[] shoot(int quality) { return new byte[]{2, 1, 6, (byte) quality, (byte) quality}; }
-    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_HOT = {2, 1, 0x14, 2}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ASK_IP = {2, 3}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
+    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_HOT = {2, 1, 0x14, 2}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ASK_IP = {2, 3}, ENCRYPT = {2, 2, 0}, ASK_SEC = {1, 1, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
     public static byte[] piece(int i) { return new byte[]{1, (byte) i, (byte) (i >> 8)}; }
 
     static int crc(byte[] b, int from, int to) {
