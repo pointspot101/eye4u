@@ -22,6 +22,28 @@ final class WifiLink {
     WifiLink(Context c, String n, String mc, Done d) { ctx = c.getApplicationContext(); name = n; mac = mc; done = d; }
     void wifiName(String w) { wifi = w; }
 
+    // ---------- 두 번째 방법: 안경이 연 핫스팟에 붙는다 ----------
+    private volatile android.net.Network net; private android.net.ConnectivityManager.NetworkCallback hot;
+    /** 안경이 알려 준 이름과 비밀번호로 이 앱만 붙는다. 안드로이드가 연결 창을 띄운다(10 이상) */
+    void hotspot(final String ssid, final String pass) { main.post(new Runnable() { public void run() {
+        if (hot != null || Build.VERSION.SDK_INT < 29) return; final android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE); stage = 1;
+        try {
+            android.net.wifi.WifiNetworkSpecifier.Builder b = new android.net.wifi.WifiNetworkSpecifier.Builder().setSsid(ssid); if (pass.length() >= 8) b.setWpa2Passphrase(pass);
+            android.net.NetworkRequest q = new android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(b.build()).build();
+            hot = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onLinkPropertiesChanged(android.net.Network n, android.net.LinkProperties p) {
+                    if (hot != this || net != null) return; net = n; stage = 2; String at = null; for (android.net.RouteInfo r : p.getRoutes()) if (r.getGateway() instanceof java.net.Inet4Address && !r.getGateway().isAnyLocalAddress()) at = r.getGateway().getHostAddress();
+                    if (at == null) for (android.net.LinkAddress a : p.getLinkAddresses()) if (a.getAddress() instanceof java.net.Inet4Address) { String s = a.getAddress().getHostAddress(); at = s.substring(0, s.lastIndexOf('.') + 1) + "1"; }
+                    done.joined(false, at);
+                }
+                @Override public void onLost(android.net.Network n) { if (hot == this && n.equals(net)) { net = null; stage = 1; done.gone(); } }
+                @Override public void onUnavailable() { if (hot == this) bad = 90; }
+            };
+            cm.requestNetwork(q, hot, main, 40000);
+        } catch (RuntimeException e) { bad = 91; hot = null; }
+    } }); }
+    private void leave() { android.net.ConnectivityManager.NetworkCallback c = hot; hot = null; net = null; if (c != null) try { ((android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(c); } catch (RuntimeException ignored) { } }
+
     void start() { main.post(new Runnable() { public void run() {
         m = (WifiP2pManager) ctx.getSystemService(Context.WIFI_P2P_SERVICE); if (m == null) return; ch = m.initialize(ctx, Looper.getMainLooper(), null); if (ch == null) return; on = true;
         rx = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) {
@@ -59,7 +81,8 @@ final class WifiLink {
         } }); } catch (RuntimeException ignored) { }
     }
     /** 안경 Wi-Fi로만 나가는 소켓. way를 바꿔 가며 부르면 다른 방법을 쓴다 */
-    static java.net.Socket socket(Context c, String host, int way) throws java.io.IOException {
+    java.net.Socket socket(Context c, String host, int way) throws java.io.IOException {
+        android.net.Network w = this.net; if (w != null) return w.getSocketFactory().createSocket();
         String net = host.substring(0, host.lastIndexOf('.') + 1); android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (way % 3 == 0 && cm != null) for (android.net.Network n : cm.getAllNetworks()) {
             android.net.LinkProperties p = cm.getLinkProperties(n); if (p == null) continue; boolean ok = p.getInterfaceName() != null && p.getInterfaceName().startsWith("p2p");
@@ -71,7 +94,7 @@ final class WifiLink {
         return s;
     }
     void stop() { main.post(new Runnable() { public void run() {
-        if (!on) return; on = false; main.removeCallbacks(look); try { ctx.unregisterReceiver(rx); } catch (RuntimeException ignored) { }
+        leave(); if (!on) return; on = false; main.removeCallbacks(look); try { ctx.unregisterReceiver(rx); } catch (RuntimeException ignored) { }
         try { m.stopPeerDiscovery(ch, null); if (joined) m.removeGroup(ch, null); else if (joining) m.cancelConnect(ch, null); } catch (RuntimeException ignored) { }
         final WifiP2pManager.Channel c = ch; main.postDelayed(new Runnable() { public void run() { if (Build.VERSION.SDK_INT >= 27) c.close(); } }, 1500);
     } }); }

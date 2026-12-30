@@ -1,3 +1,4 @@
 package kr.eye4u.source; class WifiLink { interface Done { void joined(boolean h,String ip); void gone(); } static boolean works; int stage,seen=3,bad=-1; static int dials; Done d; WifiLink(android.content.Context c,String n,String m,Done d){this.d=d;} void wifiName(String w){} void start(){ if(works)new Thread(()->{try{Thread.sleep(200);}catch(Exception e){}stage=2;d.joined(false,"127.0.0.1");}).start(); } void stop(){}
  /** 처음 두 번은 엉뚱한 망으로 나간 것처럼 실패한다 */
- static java.net.Socket socket(android.content.Context c,String h,int way)throws java.io.IOException{ if(dials++<2)throw new java.io.IOException("ENETUNREACH"); return new java.net.Socket(); } }
+ static boolean hotWorks; static String got; void hotspot(String s,String p){got=s+"/"+p;stage=1;if(hotWorks)new Thread(()->{stage=2;d.joined(false,"127.0.0.1");}).start();}
+ java.net.Socket socket(android.content.Context c,String h,int way)throws java.io.IOException{ if(dials++<2)throw new java.io.IOException("ENETUNREACH"); return new java.net.Socket(); } }

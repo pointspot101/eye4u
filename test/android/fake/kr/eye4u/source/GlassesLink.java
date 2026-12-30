@@ -8,7 +8,7 @@ class GlassesLink { interface Owner { void up(); void down(String w); void packe
  void send(int cmd,byte... p){ log.add(Integer.toHexString(cmd)+":"+Arrays.toString(p)); h.postDelayed(()->{ if(o==null||mode.equals("dead"))return;
    if(cmd==0x69&&mode.equals("enc")){open=true;crypt=1;rx(0x73,0x26,1);} if(cmd==0x41&&(mode.equals("locked")||(mode.equals("bond")||mode.equals("enc"))&&!open)){rx(0x41,3);return;}
    if(cmd==0x42)rx(0x42,88,0);
-   if(cmd==0x41&&p.length>2&&p[2]==0x14){ if(mode.equals("nolive"))rx(0x41,2,1,0x14,0,0x21); else if(mode.equals("lowbat"))rx(0x41,2,1,0x8A); else if(!mode.equals("noack"))rx(0x41,2,1,0x14,1); }
+   if(cmd==0x41&&p.length>2&&p[2]==0x14){ if(mode.equals("nolive"))rx(0x41,2,1,0x14,0,0x21); else if(p[3]==2)raw(0x41,new byte[]{2,1,0x14,1,6,0,8,0,'A','G','_','1','2','3','p','a','s','s','w','o','r','d'}); else if(mode.equals("lowbat"))rx(0x41,2,1,0x8A); else if(!mode.equals("noack"))rx(0x41,2,1,0x14,1); }
    if(cmd==0x41&&p.length==2&&p[1]==3)rx(0x73,8,127,0,0,1);
    if(cmd==0x41&&p.length>2&&p[2]==6){ if(mode.equals("busy")&&no++<1){rx(0x41,2,1,6,0,7);return;} rx(0x41,2,1,6,1); h.postDelayed(()->{ if(mode.equals("empty")&&zero++<1){rx(0x73,2,0,0,255,1);return;} int n=(jpg.length+999)/1000; rx(0x73,2,0,n,1,0,mode.equals("fast")?1:0); },100); }
    if(cmd==0xFD){ int n=(jpg.length+999)/1000; if(p[1]==-1){for(int i=0;i<n;i++)if(i!=5)chunk(i);} else { int i=p[1]&255; if(mode.equals("drop")&&i==9&&drop++<1)return; chunk(i);} }

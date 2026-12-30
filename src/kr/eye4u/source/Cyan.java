@@ -17,7 +17,7 @@ public final class Cyan {
     private Cyan() {}
 
     public static byte[] shoot(int quality) { return new byte[]{2, 1, 6, (byte) quality, (byte) quality}; }
-    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ASK_IP = {2, 3}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
+    public static final byte[] LIVE_ON = {2, 1, 0x14, 1}, LIVE_HOT = {2, 1, 0x14, 2}, LIVE_OFF = {2, 1, 0x15, 1}, LIVE_BEAT = {4, 1}, ASK_BATTERY = {0, 0}, ASK_IP = {2, 3}, ENCRYPT = {2, 2, 0}, PHOTO_FAST = {1, -1, -1, 1, 0};
     public static byte[] piece(int i) { return new byte[]{1, (byte) i, (byte) (i >> 8)}; }
 
     static int crc(byte[] b, int from, int to) {
@@ -71,6 +71,8 @@ public final class Cyan {
         if (k.data.length < 9 || k.at(0) != 2 || k.at(1) != 1 || k.at(2) != 0x14) return null; int n = k.at(4) | k.at(5) << 8;
         return n == 0 || 8 + n > k.data.length ? null : new String(k.data, 8, n, java.nio.charset.Charset.forName("UTF-8"));
     }
+    /** 안경 핫스팟의 비밀번호. 없으면 빈 글자 */
+    public static String wifiPass(Packet k) { String s = wifiName(k); if (s == null) return ""; int n = k.at(4) | k.at(5) << 8, m = k.at(6) | k.at(7) << 8; return 8 + n + m > k.data.length ? "" : new String(k.data, 8 + n, m, java.nio.charset.Charset.forName("UTF-8")); }
     /** Wi-Fi Direct로 보이는 기기가 내 안경인가. 남의 기기에 연결하지 않도록 이름이나 주소가 맞아야 한다 */
     public static boolean mine(String peer, String peerMac, String name, String mac, String wifi) {
         if (peer == null) peer = ""; String p = peer.toUpperCase(java.util.Locale.ROOT), m = mac == null ? "" : mac.replace(":", "").toUpperCase(java.util.Locale.ROOT);
