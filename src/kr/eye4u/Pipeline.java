@@ -283,6 +283,7 @@ final class Pipeline implements VideoSource.Listener {
     // ---------- 안경: 연결 안내와, 실시간 영상이 안 될 때의 사진 안내 ----------
     private String slowInfo = ""; private volatile boolean far, begun = true, slow, auto; private volatile long shotAt; private String lastGlance = ""; private long glanceSaid;
     @Override public void onStatus(final String s) { main.post(new Runnable() { public void run() { if (running && !ui.talking()) say(s); else if (running) ui.onSaid(s); } }); }
+    @Override public void onInfo(final String s) { main.post(new Runnable() { public void run() { if (running && !slow) ui.onInfo(s); } }); }
     @Override public void onSlow(final String why, final String code) { main.post(new Runnable() { public void run() {
         if (!running || slow) return; slow = seenFrame = begun = true; slowInfo = "사진 방식 · 영상 번호 " + code; ui.onInfo(slowInfo); if (records != null) records.used("안경 실시간 영상", "실패 " + code + " " + why); shotAt = SystemClock.elapsedRealtime();
         say((why.isEmpty() ? "" : why + ". ") + "대신 몇 초마다 사진을 찍어 알려 드립니다. 다가오는 것은 알려 드리지 못하니 멈춰 서서 쓰세요"); main.removeCallbacks(shots); main.postDelayed(shots, 6000);

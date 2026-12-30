@@ -38,7 +38,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
         h.post(new Runnable() { public void run() { end(); link.detach(HeyCyanSource.this); } });
     }
     /** 실시간 영상을 끝낸다 */
-    private void end() { h.removeCallbacks(beat); h.removeCallbacks(late); if (rtsp != null) { rtsp.stop(); rtsp = null; } flowing = false; h.removeCallbacks(where); h.removeCallbacks(noAnswer); if (wifi != null) { link.live = false; link.send(Cyan.CONTROL, Cyan.LIVE_OFF); wifi.stop(); wifi = null; } }
+    private void end() { h.removeCallbacks(beat); h.removeCallbacks(late); h.removeCallbacks(tick); if (rtsp != null) { rtsp.stop(); rtsp = null; } flowing = false; h.removeCallbacks(where); h.removeCallbacks(noAnswer); if (wifi != null) { link.live = false; link.send(Cyan.CONTROL, Cyan.LIVE_OFF); wifi.stop(); wifi = null; } }
 
     // ---------- 블루투스 ----------
     public void status(String s) { if (running) l.onStatus(s); }
@@ -115,7 +115,25 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     private void goLive() {
         WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE); if (w != null && !w.isWifiEnabled()) { slow = true; l.onSlow("휴대폰의 와이파이가 꺼져 있어 실시간 영상을 받을 수 없습니다. 와이파이를 켜고 다시 시작해 주세요", "A1"); return; }
         l.onStatus("안경의 실시간 영상을 켜는 중입니다. 30초쯤 걸릴 수 있습니다. 휴대폰에 연결 창이 나오면 수락을 눌러 주세요"); hot = false; first = ""; turnOn(); wifi.start();
+        liveStart = SystemClock.elapsedRealtime(); h.removeCallbacks(tick); h.post(tick);
     }
+    /** 영상이 안 뜨는 동안 화면 아래에 지금 어디까지 됐는지 숫자로 보여 준다(진단) */
+    private long liveStart;
+    private final Runnable tick = new Runnable() { public void run() {
+        if (!running || slow) return;
+        if (flowing) { l.onInfo(""); return; }
+        long sec = (SystemClock.elapsedRealtime() - liveStart) / 1000;
+        int g = wifi == null ? -1 : wifi.stage; String st;
+        if (wifi == null) st = again2 ? "안경 응답 없음, 다시 켜는 중" : "안경에 영상 켜라고 보냄";
+        else if (g == 0) st = "안경 와이파이 찾는 중(" + wifi.seen + "개 보임)";
+        else if (g == 1) st = "안경 와이파이에 연결 중";
+        else st = (ip == null ? "연결됨, 안경 주소 기다림" : "연결됨, 영상 기다림");
+        if (hot) st = "핫스팟 · " + st;
+        String enc = link.crypt == 1 ? "보안O" : "보안X";
+        String bad = lastBad.isEmpty() ? "" : ", " + lastBad;
+        l.onInfo("영상 준비 " + sec + "초 · " + st + " · " + enc + bad + " (진단)");
+        h.postDelayed(this, 1500);
+    } };
     /** Wi-Fi Direct가 안 되면 안경 핫스팟으로 한 번 더 해 본다 */
     private boolean hot; private String first = "";
     private byte[] on() { return hot ? Cyan.LIVE_HOT : Cyan.LIVE_ON; }

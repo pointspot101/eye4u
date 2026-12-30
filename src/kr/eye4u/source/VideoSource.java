@@ -18,6 +18,8 @@ public interface VideoSource {
         void onSlow(String why, String code);
         /** capture()의 결과. 실패하면 null */
         void onStill(Frame f);
+        /** 연결 진행 상태를 말없이 화면 아래 줄에 보여 준다(진단용) */
+        void onInfo(String text);
     }
     void start(Listener l);
     void stop();

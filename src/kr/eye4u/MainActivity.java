@@ -682,6 +682,6 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     @Override public void onSaid(final String s) { if (pipe != null && pipe.guiding()) records.used("음성 안내", s); said.setText(s);
         final int my = ++saidNo; main.postDelayed(new Runnable() { public void run() { if (my == saidNo && pipe != null && pipe.guiding() && said.getText().toString().equals(s)) said.setText(""); } }, 5000);      // 지나간 안내가 지금 일처럼 남아 있지 않게
         panel.text(s); if (pipe != null) lastSaid = s; }
-    @Override public void onInfo(String s) { info.setText(s); if (s.startsWith("사진 방식")) info.setVisibility(View.VISIBLE); }
+    @Override public void onInfo(String s) { info.setText(s); if (s.startsWith("사진 방식") || s.contains("(진단)")) info.setVisibility(View.VISIBLE); }
     @Override public void onFatal(String s) { records.used("오류", s); end("안내 중단. " + s); }
 }
