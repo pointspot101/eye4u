@@ -23,7 +23,7 @@ import kr.eye4u.engine.Frame;
 public final class PhoneCameraSource implements VideoSource {
     private final Context ctx; private final int wantW, wantH;
     private HandlerThread thread; private Handler h;
-    private CameraDevice cam; private CameraCaptureSession session; private ImageReader reader, still; private volatile int af; private volatile boolean wantStill, torch, night; private boolean hasFlash; private android.util.Range<Integer> slow;
+    private CameraDevice cam; private CameraCaptureSession session; private ImageReader reader, still; private volatile int af; private volatile boolean wantStill, torch, night; private boolean hasFlash; private android.util.Range<Integer> slow, few; private volatile boolean calm;
     private volatile boolean running; private volatile Listener listener;
     private int rotation, videoW; private double focalPx;
 
@@ -50,7 +50,7 @@ public final class PhoneCameraSource implements VideoSource {
             Size size = pick(cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP));
             focalPx = focal(cc, size); videoW = size.getWidth();
             Boolean fl = cc.get(CameraCharacteristics.FLASH_INFO_AVAILABLE); hasFlash = fl != null && fl;
-            slow = slowRange(cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES));
+            slow = slowRange(cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)); few = fewRange(cc.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES));
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 3);
             reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
                 public void onImageAvailable(ImageReader r) { read(r); }
@@ -89,7 +89,7 @@ public final class PhoneCameraSource implements VideoSource {
         b.addTarget(reader.getSurface());
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
         if (torch && hasFlash) b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-        if (night && slow != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, slow);
+        if (night && slow != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, slow); else if (calm && few != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, few);
         session.setRepeatingRequest(b.build(), new CameraCaptureSession.CaptureCallback() {
             @Override public void onCaptureCompleted(CameraCaptureSession x, CaptureRequest q, TotalCaptureResult t) { Integer v = t.get(CaptureResult.CONTROL_AF_STATE); af = v == null ? 0 : v; }
         }, h);
@@ -99,6 +99,16 @@ public final class PhoneCameraSource implements VideoSource {
         android.util.Range<Integer> best = null; if (all == null) return null;
         for (android.util.Range<Integer> r : all) if (r.getLower() >= 12 && r.getUpper() <= 30 && (best == null || r.getLower() < best.getLower() || r.getLower().equals(best.getLower()) && r.getUpper() > best.getUpper())) best = r;
         return best;
+    }
+    /** 초당 15장 안팎. 없으면 null이고 원래 속도로 찍는다 */
+    private static android.util.Range<Integer> fewRange(android.util.Range<Integer>[] all) {
+        android.util.Range<Integer> best = null; if (all == null) return null;
+        for (android.util.Range<Integer> r : all) if (r.getUpper() >= 12 && r.getUpper() <= 20 && (best == null || r.getUpper() < best.getUpper() || r.getUpper().equals(best.getUpper()) && r.getLower() > best.getLower())) best = r;
+        return best;
+    }
+    public void calm(boolean on) {
+        final Handler q = h; if (q == null || calm == on) return; calm = on; if (few == null) return;
+        q.post(new Runnable() { public void run() { if (running && session != null) try { repeat(); } catch (Exception ignored) {} } });
     }
     public boolean light(boolean t, boolean n) {
         final Handler q = h; if (q == null) return false;
@@ -112,7 +122,7 @@ public final class PhoneCameraSource implements VideoSource {
         try {
             im = r.acquireLatestImage();
             Listener l = listener;
-            if (im == null || !running || l == null) return;
+            if (im == null || !running || l == null || !wantStill && !l.want()) return;
             int w = im.getWidth(), hh = im.getHeight();
             Frame f = new Frame(Frame.NV21, w, hh, nv21(im), rotation, focalPx, SystemClock.elapsedRealtime());
             if (wantStill) { wantStill = false; l.onStill(f); }

@@ -43,7 +43,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private static final String[] LOGS = {"저장 안 함", "저장 (GPS 위치 빼고)", "저장 (GPS 위치 포함)"};
 
     private Voice voice; private Pipeline pipe; private List<Profile> profiles = new ArrayList<Profile>(); private int chosen;
-    private Button go, ask, device, set, read, draw, inter; private Interpreter talk; private Ears ears; private String lastSaid; private int dirMode;
+    private Button go, ask, device, set, view, read, draw, inter; private Interpreter talk; private Ears ears; private String lastSaid; private int dirMode;
     private static final String[] DIRS = {"시계 + 좌우 (11시 왼쪽)", "시계만 (11시 방향)", "좌우만 (왼쪽)"}; private TextView said, info; private PictureView pic; private boolean tickOn = true;
     private boolean looking, reading; private List<String> page = new ArrayList<String>(); private int at; private int pendKind; private String pendAsk = "";
     private final Handler main = new Handler(Looper.getMainLooper()); private SharedPreferences sp;
@@ -54,7 +54,8 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         sp = getSharedPreferences("s", MODE_PRIVATE); sp.edit().remove("key").apply();      // 예전에 넣은 Gemini 키는 더 쓰지 않으므로 지운다
         try { profiles = Profile.loadAll(this); } catch (Exception e) { Toast.makeText(this, "기종 목록을 읽지 못했습니다", Toast.LENGTH_LONG).show(); }
         records = new Records(this, sp); records.used("앱", "열림");
-        live = this; keep = sp.getInt("keep", KEEP_NONE); ears = new Ears(this);
+        live = this; keep = sp.getInt("keep", KEEP_SOUND);      // 음성이 기본이므로 화면을 꺼도 이어진다
+        ears = new Ears(this);
         panel = new FloatPanel(getApplicationContext(), new FloatPanel.Host() {
             public void ask() { question(); }
             public void stop() { stopAll(); }
@@ -149,7 +150,9 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         LinearLayout top = new LinearLayout(this);
         LinearLayout.LayoutParams t1 = new LinearLayout.LayoutParams(0, -1, 2), t2 = new LinearLayout.LayoutParams(0, -1, 1); t2.leftMargin = dp(8);
         topRow = top;
-        top.addView(device, t1); top.addView(set, t2); root.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        view = small(); view.setPadding(0, 0, 0, 0); view.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { screen(!screen); } });
+        LinearLayout.LayoutParams t3 = new LinearLayout.LayoutParams(0, -1, 1.4f); t3.leftMargin = dp(8);
+        top.addView(device, t1); top.addView(view, t3); top.addView(set, t2); root.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
         pic = new PictureView(this);
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, 0, 1); pl.setMargins(0, dp(12), 0, dp(12));
@@ -184,7 +187,39 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         row.addView(go, g); row.addView(ask, a);
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, -2); gl.topMargin = dp(12);
         root.addView(row, gl);
-        setContentView(root); refresh();
+        base = root; setContentView(root); layout(); refresh();
+    }
+
+    // ---------- 음성 모드(기본)와 화면 모드 ----------
+    /** 카메라 화면을 보여 줄 것인가. 앱을 열면 언제나 음성 모드로 시작한다 */
+    private boolean screen; private LinearLayout base; private boolean dark, swallow, darkTold;
+    private void layout() {
+        pic.setVisibility(screen ? View.VISIBLE : View.GONE); if (!screen) { pic.clear(); wide = false; topRow.setVisibility(View.VISIBLE); midRow.setVisibility(View.VISIBLE); }
+        info.setVisibility(screen ? View.VISIBLE : View.GONE); view.setText(screen ? "화면 끄기" : "화면 켜기"); said.setMaxLines(screen ? 6 : 12);
+        said.setLayoutParams(screen ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+    private void screen(boolean on) {
+        screen = on; layout(); if (pipe != null && visible) pipe.preview = on; records.used("화면 모드", on ? "화면" : "음성"); wake();
+        reply("", on ? "카메라 화면을 켰습니다. 배터리를 더 씁니다" : "음성으로만 안내합니다");
+    }
+    private final Runnable dim = new Runnable() { public void run() {
+        if (screen || !visible || pipe == null || !pipe.guiding() || looking || reading || ears.on() || asking != 0 || talk.open() || !hasWindowFocus()) { if (visible && !screen && pipe != null) main.postDelayed(this, DIM_MS); return; }
+        dark = true; bright(0.01f); base.setForeground(new android.graphics.drawable.ColorDrawable(0xFF000000));
+        if (!darkTold && !voice.answering()) { darkTold = true; voice.say("배터리를 아끼려고 화면을 검게 했습니다. 안내는 계속합니다. 화면을 한 번 누르면 버튼이 나옵니다"); }
+    } };
+    private static final long DIM_MS = 20000;
+    /** 검은 화면에서 창이 뜨면 화면을 되돌린다 */
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (!f && dark) wake(); }
+    private void bright(float b) { WindowManager.LayoutParams p = getWindow().getAttributes(); p.screenBrightness = b; getWindow().setAttributes(p); }
+    /** 검은 화면을 걷고, 만지지 않는 시간을 다시 센다 */
+    private void wake() {
+        main.removeCallbacks(dim); if (dark) { dark = false; bright(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); base.setForeground(null); }
+        if (!screen && visible && pipe != null && pipe.guiding()) main.postDelayed(dim, DIM_MS);
+    }
+    /** 검은 화면에서 첫 손길은 화면만 깨운다. 주머니나 손바닥에 스쳐 안내가 멈추지 않게 한다 */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { swallow = dark; wake(); }
+        return swallow || super.dispatchTouchEvent(e);
     }
 
     private void refresh() {
@@ -231,6 +266,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         int k = Command.of(s);
         if (k == Command.FIRE || k == Command.HELP) { emergency(k == Command.FIRE); return; }
         if (k == Command.LIGHT_ON || k == Command.LIGHT_OFF) { sp.edit().putInt("torch", k == Command.LIGHT_ON ? 1 : 2).apply(); seeing(); back(); reply("", k == Command.LIGHT_ON ? (pipe == null ? "안내를 시작하면 손전등을 켭니다" : "손전등을 켭니다") : "손전등을 끕니다. 자동으로 되돌리려면 설정에서 바꿔 주세요"); return; }
+        if (k == Command.SCREEN_ON || k == Command.SCREEN_OFF) { back(); screen(k == Command.SCREEN_ON); return; }
         if (k == Command.READ || k == Command.DESCRIBE) { look(k, k == Command.DESCRIBE ? s : ""); return; }
         if (k == Command.INTERPRET) { back(); interpret(Command.language(s)); return; }
         if (k == Command.CONTINUE) { if (page.isEmpty()) { back(); reply("", "이어서 읽을 글이 없습니다"); } else readFrom(at); return; }
@@ -270,6 +306,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private static final String AGREE = "인터넷 AI는 사진 한 장과 질문을, 통역은 말한 내용을 글로 eye4u 서버를 거쳐 미국 OpenAI에 보냅니다. eye4u 서버는 사진과 질문을 저장하지 않습니다. OpenAI는 오용 확인을 위해 한동안 보관할 수 있습니다. 얼굴, 신분증, 통장, 처방전은 찍지 말아 주세요. 미성년자는 보호자의 동의가 필요합니다.";
     /** 동의했으면 바로 go, 아니면 묻고 나서 go 또는 no */
     private void withAi(Runnable go, Runnable no) {
+        wake();
         if (ai()) { go.run(); return; }
         if (server().isEmpty()) { back(); reply("", "인터넷 AI는 아직 준비 중입니다. 앞에 뭐 있어, 글자 읽어줘는 지금 쓸 수 있습니다"); return; }
         if (asking != 0) return; then = go; otherwise = no; asking = CONSENT; back();
@@ -302,7 +339,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         String what = kind == Command.READ ? "글자를 읽겠습니다. " : "살펴보겠습니다. ";
         String s = kind == Command.SEE ? "자세히 보겠습니다. 잠시 멈춰 서 주세요" : what + (pipe != null ? "앞 안내를 잠시 쉽니다. 멈춰 서 주세요" : "움직이지 말고 들어 주세요");
         voice.say(s); said.setText(s);
-        if (pipe == null) { pipe = new Pipeline(this, profiles.get(chosen), voice, this); seeing(); pipe.dirMode(dirMode); pipe.startOnce(kind, question); } else pipe.look(kind, question);
+        if (pipe == null) { pipe = new Pipeline(this, profiles.get(chosen), voice, this); pipe.preview = screen; seeing(); pipe.dirMode(dirMode); pipe.startOnce(kind, question); } else pipe.look(kind, question);
         main.removeCallbacks(waiting); main.postDelayed(waiting, 5000); refresh();
     }
     private final Runnable waiting = new Runnable() { public void run() { if (looking) { voice.tick(); main.postDelayed(this, 1500); } } };
@@ -421,6 +458,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     private int asking;      // 0 아님, Command.FIRE 또는 HELP: 119 화면을 열지 되묻는 중
     /** 긴급: 먼저 119 화면을 열지 되묻는다. 전화는 사용자가 통화 버튼을 눌러야만 걸린다 */
     private void emergency(boolean fire) {
+        wake();
         records.used("긴급", fire ? "화재: 확인 질문" : "도움 요청: 확인 질문"); back(); talk.close(); then = otherwise = null; asking = fire ? Command.FIRE : Command.HELP;
         if (visible) {
             LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(20), dp(20), dp(20), dp(12));
@@ -507,14 +545,14 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         if (looking || reading) stopReading(null);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.CAMERA}, 1); return; }
         if (!voice.ok()) { onSaid("음성이 준비되지 않아 시작할 수 없습니다. 휴대폰 설정에서 '글자 읽어주기'의 한국어 음성을 확인해 주세요"); voice.alarm(); return; }
-        pipe = new Pipeline(this, profiles.get(chosen), voice, this); pipe.tickOn = tickOn; seeing(); pipe.records = records; records.gps(true); records.used("안내", "시작: " + profiles.get(chosen).name); pipe.dirMode(dirMode); pipe.task(seek, only);
-        onSaid("준비 중입니다"); voice.say("준비 중입니다"); pipe.start(); if (keep != KEEP_NONE) GuideService.start(this); refresh();
+        pipe = new Pipeline(this, profiles.get(chosen), voice, this); pipe.preview = screen; pipe.tickOn = tickOn; seeing(); pipe.records = records; records.gps(true); records.used("안내", "시작: " + profiles.get(chosen).name); pipe.dirMode(dirMode); pipe.task(seek, only);
+        onSaid("준비 중입니다"); voice.say("준비 중입니다"); pipe.start(); if (keep != KEEP_NONE) GuideService.start(this); refresh(); wake();
     }
     private void end(String msg) {
         boolean busy = looking || reading; if (busy) stopReading(null);
         if (pipe == null) { if (busy) { onSaid(msg); voice.say(msg); } refresh(); return; }
         if (pipe.guiding()) records.used("안내", "끝: " + msg); records.gps(false); records.flush();
-        pipe.stop(); pipe = null; GuideService.stop(this); panel.hide(); pic.clear(); info.setText(" "); onSaid(msg); voice.say(msg); refresh();
+        pipe.stop(); pipe = null; GuideService.stop(this); wake(); panel.hide(); pic.clear(); info.setText(" "); onSaid(msg); voice.say(msg); refresh();
     }
 
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
@@ -535,15 +573,15 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
     @Override protected void onStart() {
-        super.onStart(); visible = true; calling = false; if (panel.shown()) records.used("화면", "앱으로 돌아옴"); panel.hide(); if (pipe != null) pipe.preview = true;
+        super.onStart(); visible = true; calling = false; if (panel.shown()) records.used("화면", "앱으로 돌아옴"); panel.hide(); if (pipe != null) { pipe.away = false; pipe.preview = screen; } wake();
         if (overlayTrip) { overlayTrip = false; main.postDelayed(new Runnable() { public void run() { if (!isFinishing()) permitted(); } }, 400); }
     }
     /** 설정에 따라 계속하거나 멈춘다 */
     @Override protected void onStop() {
-        super.onStop(); visible = false; talk.close(); asking = 0; then = otherwise = null; if (alert != null) alert.dismiss();
+        super.onStop(); visible = false; wake(); talk.close(); asking = 0; then = otherwise = null; if (alert != null) alert.dismiss();
         if (keep != KEEP_NONE && pipe != null && pipe.guiding() && GuideService.running() && !isFinishing()) {
             boolean f = keep == KEEP_FLOAT && Settings.canDrawOverlays(this) && panel.show();
-            boolean quiet = sp.getBoolean("floatSound", false); if (f) panel.soundOnly(quiet);
+            boolean quiet = sp.getBoolean("floatSound", true); pipe.away = true; if (f) panel.soundOnly(quiet);
             pipe.preview = f && !quiet; records.used("화면", f ? "플로팅 창으로 전환" : "백그라운드로 전환"); records.flush(); if (f) panel.text(said.getText().toString());
             if (!talking()) voice.say(f ? "플로팅 창으로 안내를 계속합니다" : "소리로 안내를 계속합니다");
             return;
@@ -586,7 +624,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
                 try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (RuntimeException e) { reply("", "설정 화면을 열지 못했습니다"); } } })
             .setNegativeButton("나중에", null).show();
     }
-    @Override protected void onDestroy() { super.onDestroy(); records.used("앱", "닫힘"); records.close(); if (live == this) live = null; if (pipe != null) { pipe.stop(); pipe = null; } GuideService.stop(this); panel.hide(); ears.cancel(); voice.close(); }
+    @Override protected void onDestroy() { super.onDestroy(); if (pipe != null) { pipe.stop(); pipe = null; } records.used("앱", "닫힘"); records.close(); if (live == this) live = null; GuideService.stop(this); panel.hide(); ears.cancel(); voice.close(); }
 
     @Override public void onPicture(Bitmap b, List<Guide.Track> t) { if (pipe != null) { if (visible) pic.show(b, t); else panel.picture(b, t); } }
     private int saidNo;

@@ -43,13 +43,29 @@ final class Pipeline implements VideoSource.Listener {
     void torchMode(int m) { torch.mode = m; }
     /** 어둡거나 뿌옇거나 눈부셔서 놓칠 수 있는 상태인가 */
     boolean poor() { return poor != Vision.CLEAR; }
-    private void watchLight() { sensors = (android.hardware.SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE); android.hardware.Sensor s = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT); if (s != null) sensors.registerListener(eye, s, 500000); }
+    private void watchLight() { sensors = (android.hardware.SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE); android.hardware.Sensor s = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT); if (s != null) sensors.registerListener(eye, s, 500000);
+        s = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER); if (s != null && guiding) sensors.registerListener(move, s, 200000); }
     private final List<Long> times = new ArrayList<Long>();
     Records records;
     volatile boolean tickOn = true;
     /** 화면에 영상을 그릴 필요가 있는가. 없으면 처리량을 줄여 배터리를 아낀다 */
-    volatile boolean preview = true;
-    private volatile boolean seenFrame; private long lastTaken;
+    volatile boolean preview = false;
+    /** 앱이 화면에서 벗어나 있는가 */
+    volatile boolean away;
+    // ---------- 배터리 ----------
+    private final Pace pace = new Pace(SystemClock.elapsedRealtime()); private final Power power = new Power(); private volatile boolean thrift; private boolean calmed; private int lastPct = -1;
+    private final android.hardware.SensorEventListener move = new android.hardware.SensorEventListener() { public void onSensorChanged(android.hardware.SensorEvent e) { pace.shake(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime()); } public void onAccuracyChanged(android.hardware.Sensor s, int a) {} };
+    private final Runnable battery = new Runnable() { public void run() {
+        if (!running) return; main.postDelayed(this, 20000); if (paused || ui.talking()) return;
+        try {
+            android.content.Intent i = ctx.registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)); if (i == null) return;
+            int level = i.getIntExtra("level", -1), scale = i.getIntExtra("scale", 100); if (level < 0 || scale <= 0) return; lastPct = level * 100 / scale; int heat = 0;
+            if (android.os.Build.VERSION.SDK_INT >= 29) heat = ((android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus();
+            String s = power.step(lastPct, i.getIntExtra("plugged", 0) != 0, heat, preview, SystemClock.elapsedRealtime()); thrift = power.thrift(); usage(); if (s != null) say(s);
+        } catch (RuntimeException ignored) {}      // 배터리를 읽지 못해도 안내는 계속한다
+    } };
+    private void usage() { String l = power.log(); if (l != null && records != null) records.used("배터리", l); }
+    private volatile boolean seenFrame; private volatile long lastTaken;
     private final Scene.Memory memory = new Scene.Memory(); private volatile Scene scene; private volatile boolean renew; private boolean skipped;
     void task(java.util.Collection<String> seek, java.util.Collection<String> only) { guide.task(seek, only); renew = true; }
     void conversation(boolean on) { guide.conversation = on; if (!on) renew = true; }
@@ -62,7 +78,7 @@ final class Pipeline implements VideoSource.Listener {
     // 윤곽은 안내와 따로 계산한다. 늦거나 실패해도 안내는 그대로 간다
     private HandlerThread drawThread; private Handler drawer; private Outliner outliner; private volatile boolean drawing, drawBad; private volatile long drawMs, drawNext; private long restUntil, restFor = 30000;
     private void trace(Mat bgr, List<Guide.Track> tracks, long now) {
-        if (!outline || !preview || drawing || drawBad || tracks.isEmpty() || now < drawNext || now < restUntil) return;
+        if (!outline || !preview || thrift || drawing || drawBad || tracks.isEmpty() || now < drawNext || now < restUntil) return;
         final List<Guide.Track> who = new ArrayList<Guide.Track>(tracks); final List<Det> at = new ArrayList<Det>(); for (Guide.Track t : who) at.add(t.box);
         final Mat m = bgr.clone(); drawing = true;
         boolean ok = drawer.post(new Runnable() { public void run() {
@@ -80,7 +96,7 @@ final class Pipeline implements VideoSource.Listener {
 
     // ---------- 몇 초에 한 번 넓게 보기: 계단을 미리 알리고, 화면에 365종 이름을 보여 준다 ----------
     private static Names names; private static boolean noNames; private static final Object HEAVY = new Object();
-    private volatile boolean scanning; private volatile long nextScan, nextWide; private int stairs; private long stairSaid = -100000;
+    private volatile boolean scanning; private volatile long nextScan, nextWide, restScan; private int stairs; private long stairSaid = -100000;
     private volatile List<Guide.Track> extra = new ArrayList<Guide.Track>(); private Mat still;
     private final PersonGate gate = new PersonGate();
     /** 계단을 미리 알릴 것인가 */
@@ -93,8 +109,9 @@ final class Pipeline implements VideoSource.Listener {
     }
     private void scan(Mat bgr, final long now, final double focal, final List<Guide.Track> live) {
         Mat s = new Mat(), g = new Mat(); Imgproc.resize(bgr, s, new org.opencv.core.Size(24, 32), 0, 0, Imgproc.INTER_AREA); Imgproc.cvtColor(s, g, Imgproc.COLOR_BGR2GRAY); s.release();
+        byte[] small = new byte[(int) g.total()]; g.get(0, 0, small); pace.view(small, now); if (!preview && !extra.isEmpty()) extra = new ArrayList<Guide.Track>();
         if (still != null && !extra.isEmpty()) { Mat d = new Mat(); org.opencv.core.Core.absdiff(g, still, d); if (org.opencv.core.Core.mean(d).val[0] > 6) { extra = new ArrayList<Guide.Track>(); nextWide = Math.min(nextWide, now + 700); } d.release(); }      // 폰이 움직이면 지운다
-        final boolean all = preview && now > nextWide; if (scanning || now < nextScan || !all && !stairOn || guide.conversation) { g.release(); return; }
+        final boolean all = preview && !thrift && now > nextWide; if (scanning || now < nextScan || !all && now < restScan && pace.resting(now) || !all && !stairOn || guide.conversation) { g.release(); return; }
         if (all) { if (still != null) still.release(); still = g; } else g.release();
         final Mat m = bgr.clone(); scanning = true;
         if (!drawer.post(new Runnable() { public void run() {
@@ -115,7 +132,7 @@ final class Pipeline implements VideoSource.Listener {
                         extra = x; nextWide = SystemClock.elapsedRealtime() + 4000;
                     }
                 }
-                long e = SystemClock.elapsedRealtime(); nextScan = e + Math.max(1500, (e - t) * 2);
+                long e = SystemClock.elapsedRealtime(); nextScan = e + Math.max(1500, (e - t) * 2); restScan = stairs == 0 ? e + 6000 : 0;
             } catch (Throwable x) { nextScan = SystemClock.elapsedRealtime() + 60000; }
             finally { m.release(); scanning = false; }
         } })) { m.release(); scanning = false; }
@@ -200,6 +217,7 @@ final class Pipeline implements VideoSource.Listener {
         main.post(new Runnable() { public void run() { if (running && my == lookNo) { lookNo++; lookKind = 0; ui.onLooked(kind, q, r, fail); } } });
     }
     private void preview(Mat m) {
+        if (!preview) return;
         double s = Math.min(1, 960.0 / Math.max(m.cols(), m.rows())); Mat q = new Mat(), a = new Mat();
         Imgproc.resize(m, q, new org.opencv.core.Size(), s, s, Imgproc.INTER_AREA); Imgproc.cvtColor(q, a, Imgproc.COLOR_BGR2RGBA);
         final Bitmap b = Bitmap.createBitmap(a.cols(), a.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(a, b); q.release(); a.release();
@@ -229,22 +247,24 @@ final class Pipeline implements VideoSource.Listener {
                 if (!ui.talking()) say("안내를 시작합니다");
                 source = SourceFactory.create(ctx, profile);
                 source.start(Pipeline.this); watchLight();
-                main.postDelayed(watch, 300);
+                main.postDelayed(watch, 300); main.postDelayed(battery, 6000);
             } });
         } });
     }
     private void useFast() throws Exception { detector = new Detector(Profile.asset(ctx, "models/yolox_nano.onnx")); model = "빠름"; }
 
     void stop() {
-        running = false; if (sensors != null) { sensors.unregisterListener(eye); sensors = null; } ready = false; main.removeCallbacks(watch);
+        running = false; if (sensors != null) { sensors.unregisterListener(eye); sensors.unregisterListener(move); sensors = null; } ready = false; main.removeCallbacks(watch); main.removeCallbacks(battery);
+        if (lastPct >= 0) { power.finish(lastPct, SystemClock.elapsedRealtime()); usage(); lastPct = -1; }
         if (source != null) source.stop();
         if (thread != null) thread.quitSafely(); if (drawThread != null) drawThread.quitSafely();
     }
 
+    @Override public boolean want() { long now = SystemClock.elapsedRealtime(); return running && ready && !paused && (preview || now - lastTaken >= pace.gap(now)); }
     @Override public void onFrame(Frame f) {
         if (!running || !ready || paused) return;
         seenFrame = true;
-        if (!preview) { if (f.timeMs - lastTaken < 180) return; lastTaken = f.timeMs; }
+        if (!preview && f.timeMs - lastTaken < pace.gap(f.timeMs)) return; lastTaken = f.timeMs;
         synchronized (lock) { pending = f; if (busy) return; busy = true; }   // 밀리면 최신 영상만 남긴다
         worker.post(work);
     }
@@ -254,7 +274,7 @@ final class Pipeline implements VideoSource.Listener {
         main.post(new Runnable() { public void run() {
             if (!running || retrying) return;
             retrying = true; source.stop();
-            main.postDelayed(new Runnable() { public void run() { retrying = false; if (!running) return; source = SourceFactory.create(ctx, profile); source.start(Pipeline.this); source.light(torch.lit, night); } }, 3000);
+            main.postDelayed(new Runnable() { public void run() { retrying = false; if (!running) return; source = SourceFactory.create(ctx, profile); source.start(Pipeline.this); source.light(torch.lit, night); calmed = false; } }, 3000);
         } });
     }
     private boolean retrying;
@@ -286,6 +306,8 @@ final class Pipeline implements VideoSource.Listener {
             List<Det> found = detector.detect(bgr); boolean someone = false; for (Det d : found) if (d.cls == 0 && d.score >= Labels.of(0).minScore) someone = true;
             if (someone && checker == null && !noChecker) try { checker = new Outliner(Profile.asset(ctx, "models/outline.onnx")); } catch (Throwable e) { noChecker = true; }
             r = guide.step(gate.filter(bgr, found, f.timeMs, checker), f.timeMs, bgr.cols(), bgr.rows(), f.focalPx);
+            if (!r.tracks.isEmpty() || vision.state != Vision.CLEAR) pace.busy(now);
+            boolean calm = !preview && !dim && vision.light > (calmed ? 80 : 100); if (calm != calmed) { calmed = calm; source.calm(calm); }      // 밝을 때만. 어두우면 사진이 흐려질 수 있다
             trace(bgr, all(r), now); scan(bgr, now, f.focalPx, all(r));
             if (preview) {
                 Mat rgba = Vision.display(bgr, show, vision.light);
@@ -304,7 +326,7 @@ final class Pipeline implements VideoSource.Listener {
         boolean tracing = outline && preview && !drawBad && drawMs > 0 && done >= restUntil;
         if (times.size() == 15 && mid > 300 && tracing) { restUntil = done + restFor; restFor = Math.min(restFor * 2, 600000); times.clear(); }
         else if (model.equals("정밀") && times.size() == 15 && mid > 350) { useFast(); times.clear(); }
-        final String info = "인식 " + mid + "ms · 모델 " + model + (!outline || !preview ? "" : drawBad ? " · 윤곽 오류" : done < restUntil ? " · 윤곽 쉼" : drawMs > 0 ? " · 윤곽 " + drawMs + "ms" : "");
+        final String info = "인식 " + mid + "ms · 모델 " + model + (!outline || !preview ? "" : drawBad ? " · 윤곽 오류" : done < restUntil ? " · 윤곽 쉼" : drawMs > 0 ? " · 윤곽 " + drawMs + "ms" : "") + (thrift ? " · 절전" : "");
         main.post(new Runnable() { public void run() {
             if (!running || paused) return;
             long t = SystemClock.elapsedRealtime();
@@ -323,7 +345,7 @@ final class Pipeline implements VideoSource.Listener {
         long now = SystemClock.elapsedRealtime();
         if (paused) { lastDone = now; stalled = false; }
         else if (now - lastDone > STALL_MS) {
-            if (!stalled || now - lastStallSay > 5000) { stalled = true; lastStallSay = now; voice.alarm(); say(retrying || !preview ? "안내 중단. 다른 앱이 카메라를 쓰고 있을 수 있습니다" : "안내 중단. 영상이 끊겼습니다"); }
+            if (!stalled || now - lastStallSay > 5000) { stalled = true; lastStallSay = now; voice.alarm(); say(retrying || away ? "안내 중단. 다른 앱이 카메라를 쓰고 있을 수 있습니다" : "안내 중단. 영상이 끊겼습니다"); }
         } else if (stalled) { stalled = false; say("안내를 다시 시작합니다"); }
         main.postDelayed(this, 150);
     } };

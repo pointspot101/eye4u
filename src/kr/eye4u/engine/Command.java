@@ -2,13 +2,15 @@ package kr.eye4u.engine;
 
 /** 말한 내용이 어떤 명령인지 가른다. */
 public final class Command {
-    public static final int ASK = 0, READ = 1, DESCRIBE = 2, CONTINUE = 3, STOP = 4, INTERPRET = 5, FREE = 6, FIRE = 7, HELP = 8, LIGHT_ON = 9, LIGHT_OFF = 10, SEE = 11;
+    public static final int ASK = 0, READ = 1, DESCRIBE = 2, CONTINUE = 3, STOP = 4, INTERPRET = 5, FREE = 6, FIRE = 7, HELP = 8, LIGHT_ON = 9, LIGHT_OFF = 10, SEE = 11, SCREEN_ON = 12, SCREEN_OFF = 13;
     private Command() {}
     public static int of(String heard) {
         String q = heard == null ? "" : heard.replaceAll("[\\s?.,!]", "").replace("책상", "").replace("그만큼", "");
         if (has(q, "불이야", "불났", "불이났", "불났어", "화재", "연기가", "연기나", "불에타", "타는냄새")) return FIRE;
         if (has(q, "119", "일일구", "살려", "구해줘", "구조요청", "응급", "긴급", "쓰러졌")) return HELP;
         if (has(q, "손전등", "후레쉬", "플래시", "후래시", "불켜", "불꺼", "불좀켜", "불좀꺼")) return has(q, "꺼", "끄") ? LIGHT_OFF : LIGHT_ON;
+        if (has(q, "음성모드", "화면꺼줘", "화면을꺼줘", "화면꺼", "화면을꺼", "화면끄", "화면을끄") && !has(q, "꺼져", "꺼졌")) return SCREEN_OFF;
+        if (has(q, "화면모드", "화면켜", "화면을켜", "화면보기", "화면좀켜") && !has(q, "켜져", "켜졌")) return SCREEN_ON;
         if (has(q, "통역")) return INTERPRET;
         if (has(q, "번역")) return DESCRIBE;                 // 간판·메뉴판 번역
         if (has(q, "계속읽", "이어서읽", "이어읽", "마저읽")) return CONTINUE;

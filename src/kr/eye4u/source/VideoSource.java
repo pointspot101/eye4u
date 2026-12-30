@@ -8,6 +8,8 @@ import kr.eye4u.engine.Frame;
  */
 public interface VideoSource {
     interface Listener {
+        /** 지금 영상을 쓸 것인가. false면 영상을 변환하지 말고 버린다 */
+        boolean want();
         void onFrame(Frame f);
         void onError(String message);
         /** capture()의 결과. 실패하면 null */
@@ -19,4 +21,6 @@ public interface VideoSource {
     void capture();
     /** 손전등과 야간 노출. 조절할 수 없는 안경은 false를 돌려준다 */
     boolean light(boolean torch, boolean night);
+    /** 밝은 곳에서 초당 장수를 낮춰 배터리를 아낀다. 조절할 수 없으면 아무것도 하지 않는다 */
+    void calm(boolean on);
 }
