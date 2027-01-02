@@ -10,3 +10,4 @@ node_modules/
 *.jks
 .env
 .dev.vars
+third_party/bundle/
