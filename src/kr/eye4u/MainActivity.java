@@ -554,7 +554,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
     }
 
     private void settings() {
-        final String[] n = {"방향 안내: " + DIRS[dirMode], "작동 중 확인음: " + (tickOn ? "켜짐" : "꺼짐"), "다른 앱을 쓰면: " + KEEPS[keep], "앱을 열면: " + (sp.getBoolean("interFirst", false) ? "통역" : "보행 안내"), "기록 저장: " + (records.broken() ? "저장 실패, 저장 공간 확인" : LOGS[Math.max(0, records.mode())]), "손전등: " + TORCH[sp.getInt("torch", 0)], "화면 표시: " + SHOWS[sp.getInt("show", 0)], "물체 표시: " + MARKS[sp.getInt("mark", 0)], "권한 확인: " + (missing().isEmpty() ? "모두 허용됨" : missing().size() + "개 꺼짐"), "인터넷 AI: " + (server().isEmpty() ? "준비 중" : ai() ? "켜짐" : "꺼짐"), "안경 바로 보기: " + (sp.getBoolean("photoFirst", true) ? "사진(빠름·영상 생략)" : "영상")};
+        final String[] n = {"방향 안내: " + DIRS[dirMode], "작동 중 확인음: " + (tickOn ? "켜짐" : "꺼짐"), "다른 앱을 쓰면: " + KEEPS[keep], "앱을 열면: " + (sp.getBoolean("interFirst", false) ? "통역" : "보행 안내"), "기록 저장: " + (records.broken() ? "저장 실패, 저장 공간 확인" : LOGS[Math.max(0, records.mode())]), "손전등: " + TORCH[sp.getInt("torch", 0)], "화면 표시: " + SHOWS[sp.getInt("show", 0)], "물체 표시: " + MARKS[sp.getInt("mark", 0)], "권한 확인: " + (missing().isEmpty() ? "모두 허용됨" : missing().size() + "개 꺼짐"), "인터넷 AI: " + (server().isEmpty() ? "준비 중" : ai() ? "켜짐" : "꺼짐"), "안경 바로 보기: " + (sp.getBoolean("photoFirst", false) ? "사진(빠름·영상 생략)" : "영상")};
         new android.app.AlertDialog.Builder(this).setTitle("설정").setItems(n, new android.content.DialogInterface.OnClickListener() {
             public void onClick(android.content.DialogInterface d, int w) {
                 if (w == 0) chooseDir();
@@ -565,7 +565,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
                 else if (w == 5) pick("손전등", TORCH, "torch"); else if (w == 6) pick("화면 표시", SHOWS, "show"); else if (w == 7) pick("물체 표시", MARKS, "mark");
                 else if (w == 8) { manual = true; askAll(); }
                 else if (w == 9) { if (ai()) { sp.edit().putInt("ai", 2).apply(); reply("", "인터넷 AI를 껐습니다. 이제 사진과 말이 밖으로 나가지 않습니다"); } else withAi(null, new Runnable() { public void run() { reply("", "인터넷 AI를 켜지 않았습니다"); } }); }
-                else { boolean f = !sp.getBoolean("photoFirst", true); sp.edit().putBoolean("photoFirst", f).apply(); kr.eye4u.source.HeyCyanSource.fresh(); reply("", f ? "안경을 사진 방식으로 바로 봅니다. 안내 음성과 물어보기가 안경에서 잘 됩니다. 몇 초마다 사진이라 움직이는 것은 놓칠 수 있습니다" : "안경을 실시간 영상으로 봅니다. 주의: 이 안경은 영상 송출 중에는 블루투스 소리·마이크가 끊겨, 안내 음성과 물어보기가 안 들릴 수 있습니다"); }
+                else { boolean f = !sp.getBoolean("photoFirst", false); sp.edit().putBoolean("photoFirst", f).apply(); kr.eye4u.source.HeyCyanSource.fresh(); reply("", f ? "안경을 사진 방식으로 바로 봅니다. 안내 음성과 물어보기가 안경에서 잘 됩니다. 몇 초마다 사진이라 움직이는 것은 놓칠 수 있습니다" : "안경을 실시간 영상으로 봅니다. 주의: 이 안경은 영상 송출 중에는 블루투스 소리·마이크가 끊겨, 안내 음성과 물어보기가 안 들릴 수 있습니다"); }
             } }).show();
     }
     /** 시험용: 중계 서버 주소. 서버가 살아 있는지 확인한 뒤에만 저장한다 */

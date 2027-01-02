@@ -52,7 +52,7 @@ public final class HeyCyanSource implements VideoSource, GlassesLink.Owner {
     /** 암호화가 맞춰진(또는 포기된) 뒤 실제 일을 시작한다 */
     private void proceed() {
         if (!running) return; linked = true; link.send(Cyan.BATTERY, Cyan.ASK_BATTERY);
-        boolean photoFirst = ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getBoolean("photoFirst", true);
+        boolean photoFirst = ctx.getSharedPreferences("s", Context.MODE_PRIVATE).getBoolean("photoFirst", false);
         if (live) { if (photoFirst) goSlow(null, "사진 먼저"); else if (SystemClock.elapsedRealtime() - noLive < 600000) goSlow(null, "이전 실패"); else goLive(); } if (asked) shoot();
     }
     public void down(String why) { linked = false; if (!running) return; end(); if (shooting) still(null); running = false; link.detach(this); l.onError(why); }
