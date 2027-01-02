@@ -75,7 +75,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         talk = new Interpreter(this, voice, ears, new Interpreter.Host() {
             public String server() { return MainActivity.this.server(); }
             public String id() { return MainActivity.this.id(); }
-            public void closed() { if (pipe != null) pipe.conversation(false); if (pipe == null || !pipe.guiding()) { bt.release(); voice.comms(false); } voice.say("통역을 닫았습니다" + (pipe != null ? ". 앞 안내를 계속합니다" : "")); refresh(); }
+            public void closed() { if (pipe != null) pipe.conversation(false); if (pipe == null || !pipe.guiding()) bt.stop(); voice.say("통역을 닫았습니다" + (pipe != null ? ". 앞 안내를 계속합니다" : "")); refresh(); }
         });
         if (!sp.getBoolean("warned", false)) warn(); else if (!sp.getBoolean("setup", false)) setup();
     }
@@ -506,7 +506,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         ears.cancel(); if (language < 0) language = sp.getInt("lang", 0); sp.edit().putInt("lang", language).apply();
         if (pipe != null) pipe.conversation(true);
         records.used("통역", Command.LANG[language][0] + (server().isEmpty() ? " (무료 번역, 대화 내용은 저장 안 함)" : " (대화 내용은 저장하지 않음)"));
-        if (glasses()) voice.comms(bt.engage());      // 통역도 안경 스피커·마이크로
+        if (glasses()) bt.start(new BtAudio.Mode() { public void comms(boolean on) { voice.comms(on); } });      // 통역도 안경 스피커·마이크로
         talk.show(language, pipe != null && pipe.guiding()); refresh();
     }
     /** 서버 없이 쓰는 무료 번역에 대한 한 번만 묻는 동의 */
@@ -617,14 +617,14 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
         if (!glasses() && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.CAMERA}, 1); return; }
         if (!voice.ok()) { onSaid("음성이 준비되지 않아 시작할 수 없습니다. 휴대폰 설정에서 '글자 읽어주기'의 한국어 음성을 확인해 주세요"); voice.alarm(); return; }
         pipe = new Pipeline(this, profiles.get(chosen), voice, this); pipe.preview = screen; pipe.tickOn = tickOn; seeing(); pipe.records = records; records.gps(true); records.used("안내", "시작: " + profiles.get(chosen).name); pipe.dirMode(dirMode); pipe.task(seek, only);
-        if (glasses()) { voice.comms(bt.engage()); } else { bt.release(); voice.comms(false); }      // 안경이면 소리·마이크를 안경 블루투스로
+        if (glasses()) bt.start(new BtAudio.Mode() { public void comms(boolean on) { voice.comms(on); } }); else bt.stop();      // 안경이면 소리·마이크를 안경 블루투스로(끊기면 자동 복구)
         onSaid("준비 중입니다"); voice.say("준비 중입니다"); pipe.start(); if (keep != KEEP_NONE) GuideService.start(this); refresh(); wake();
     }
     private void end(String msg) {
         boolean busy = looking || reading; if (busy) stopReading(null);
         if (pipe == null) { if (busy) { onSaid(msg); voice.say(msg); } refresh(); return; }
         if (pipe.guiding()) records.used("안내", "끝: " + msg); records.gps(false); records.flush();
-        pipe.stop(); pipe = null; GuideService.stop(this); wake(); panel.hide(); pic.clear(); info.setText(" "); onSaid(msg); voice.say(msg); bt.release(); voice.comms(false); refresh();
+        pipe.stop(); pipe = null; GuideService.stop(this); wake(); panel.hide(); pic.clear(); info.setText(" "); onSaid(msg); voice.say(msg); bt.stop(); refresh();
     }
 
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
@@ -697,7 +697,7 @@ public final class MainActivity extends Activity implements Pipeline.Ui {
                 try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (RuntimeException e) { reply("", "설정 화면을 열지 못했습니다"); } } })
             .setNegativeButton("나중에", null).show();
     }
-    @Override protected void onDestroy() { super.onDestroy(); if (pipe != null) { pipe.stop(); pipe = null; } records.used("앱", "닫힘"); records.close(); if (live == this) live = null; GuideService.stop(this); panel.hide(); ears.cancel(); bt.release(); voice.close(); }
+    @Override protected void onDestroy() { super.onDestroy(); if (pipe != null) { pipe.stop(); pipe = null; } records.used("앱", "닫힘"); records.close(); if (live == this) live = null; GuideService.stop(this); panel.hide(); ears.cancel(); bt.stop(); voice.close(); }
 
     @Override public void onPicture(Bitmap b, List<Guide.Track> t) { if (pipe != null) { if (visible) pic.show(b, t); else panel.picture(b, t); } }
     private int saidNo;
