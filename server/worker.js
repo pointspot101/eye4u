@@ -3,8 +3,8 @@
 // 필요한 연결: AI(Workers AI), DB(D1). wrangler.jsonc에 들어 있어 설치 버튼이 자동으로 만든다.
 // 바꿀 수 있는 값(변수): DAILY_AI(30), DAILY_TALK(200), DAILY_IP(400), MONTHLY_USD(5, 유료 요금제일 때의 안전장치), MODEL, STOP(1이면 모두 멈춤)
 
-const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/mistralai/mistral-small-3.1-24b-instruct'];      // 앞의 것이 안 되면 다음 것
-const PRICE_IN = 0.35, PRICE_OUT = 0.56;          // 100만 토큰당 달러. 두 모델 중 비싼 쪽
+const MODELS = ['@cf/meta/llama-3.2-11b-vision-instruct'];      // Cloudflare Workers AI의 실제 비전 모델. 다른 모델은 env.MODEL로 바꾼다
+const PRICE_IN = 0.049, PRICE_OUT = 0.68;          // 100만 토큰당 달러 (llama-3.2-11b-vision 기준)
 const MAX_IMAGE = 1_600_000, MAX_OUT = { describe: 700, free: 400, translate: 500 };
 
 const DESCRIBE = `당신은 시각장애인에게 사진을 말로 설명합니다. 한국어 존댓말로, 소리 내어 읽기 좋게 기호나 목록 없이 네 문장 안으로 설명하세요.
@@ -105,8 +105,13 @@ async function handle(req, env, ctx) {
 }
 const kind = w => (/timeout|3046/i.test(w) ? 'late' : /neuron|allocation|4006|quota/i.test(w) ? 'free' : 'bad');
 async function run(env, model, input) {
-  if (!env.TEST_URL) return env.AI.run(model, input);
-  const r = await fetch(env.TEST_URL, { method: 'POST', body: JSON.stringify({ model, ...input }) }); if (!r.ok) throw new Error(await r.text()); return r.json();
+  if (env.TEST_URL) { const r = await fetch(env.TEST_URL, { method: 'POST', body: JSON.stringify({ model, ...input }) }); if (!r.ok) throw new Error(await r.text()); return r.json(); }
+  try { return await env.AI.run(model, input); }
+  catch (e) {      // Llama 3.2 Vision 등은 첫 사용 때 라이선스 동의가 필요하다. 자동으로 동의하고 한 번 다시 시도한다
+    const m = String((e && e.message) || e);
+    if (/agree|licen[sc]e|consent|terms|accept/i.test(m)) { try { await env.AI.run(model, { prompt: 'agree' }); } catch (x) { } return await env.AI.run(model, input); }
+    throw e;
+  }
 }
 
 export default { async fetch(req, env, ctx) { try { return await handle(req, env, ctx); } catch (e) { console.log('error', e && e.name); return say(500, 'AI 서버에 문제가 생겼습니다'); } } };
