@@ -38,6 +38,13 @@ final class Voice {
         });
     }
     boolean ok() { return ok; }
+    /** 안경 통화 오디오(SCO)로 보낼 때는 음성 통신 용도로, 아니면 길안내 용도로 소리 속성을 바꾼다 */
+    void comms(boolean on) {
+        if (!ok || tts == null) return;
+        try { tts.setAudioAttributes(new AudioAttributes.Builder()
+            .setUsage(on ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()); } catch (RuntimeException ignored) { }
+    }
     /** 무엇이든 말하는 중인가 */
     boolean busy() { try { return ok && tts.isSpeaking(); } catch (RuntimeException e) { return false; } }
     private void over(String id) { if (id != null && id.equals("a" + answerNo)) answering = false; }
